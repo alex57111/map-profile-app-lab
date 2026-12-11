@@ -3,6 +3,7 @@ import { GPSEngine } from '../engines/gps'
 import { Sentry } from '../lib/sentry'
 import type { GPSState, GPSPosition } from '../types/geo'
 import { saveLastFix } from '../lib/lastFix'
+import { shouldRecoverGpsStatus } from '../engines/gpsQuality'
 
 const INITIAL_STATE: GPSState = { position: null, status: 'idle', error: null }
 
@@ -26,16 +27,20 @@ export function useGPS(): GPSState & { start: () => void; stop: () => void } {
         saveLastFix(pos.lat, pos.lng)
         setState((s) => ({ ...s, position: pos, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
-      onHeartbeat: ({ at, accuracy, travelHeading }) => {
+      onHeartbeat: ({ at, accuracy, travelHeading, trustedGoodFix }) => {
         // Не чаще раза в 3 с — иначе лишние перерисовки экрана карты.
         if (!mountedRef.current || at - hbStateAt.current < 3_000) return
         hbStateAt.current = at
-        setState((s) => ({
-          ...s,
-          position: s.position ? { ...s.position, travelHeading } : s.position,
-          lastFixAt: at,
-          lastAccuracy: accuracy,
-        }))
+        setState((s) => {
+          const recovered = shouldRecoverGpsStatus(s.status, s.position !== null, trustedGoodFix)
+          return {
+            ...s,
+            position: s.position ? { ...s.position, travelHeading } : s.position,
+            lastFixAt: at,
+            lastAccuracy: accuracy,
+            ...(recovered ? { status: 'active' as const, error: null } : {}),
+          }
+        })
       },
       onTravelHeadingReset: () => {
         if (!mountedRef.current) return
