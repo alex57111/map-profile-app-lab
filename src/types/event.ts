@@ -59,6 +59,8 @@ export interface CreateEventPayload {
   endLat?: number
   endLng?: number
   zoneLimitKmh?: number
+  /** Stable key reused when retrying the same create request. */
+  clientRequestId?: string
 }
 
 // Пункт 4 топ-5 (протухание камер): камера (ttlMins: null) никогда не
