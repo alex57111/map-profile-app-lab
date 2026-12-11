@@ -25,15 +25,23 @@ create index if not exists event_confirmation_history_event_time_idx
 alter table public.event_confirmation_history enable row level security;
 revoke all on public.event_confirmation_history from public, anon, authenticated;
 
--- Backfill the current independent-confirmation snapshot. The author is excluded.
+-- Backfill only non-author, non-admin driver confirmations.
 update public.road_events re
 set independent_confirmations = (
-      select count(*)::integer from public.event_confirms ec
-      where ec.event_id = re.id and ec.user_id <> re.author_id
+      select count(*)::integer
+      from public.event_confirms ec
+      left join public.profiles p on p.id = ec.user_id
+      where ec.event_id = re.id
+        and ec.user_id <> re.author_id
+        and not coalesce(p.is_admin, false)
     ),
     last_independent_confirmed_at = (
-      select max(ec.confirmed_at) from public.event_confirms ec
-      where ec.event_id = re.id and ec.user_id <> re.author_id
+      select max(ec.confirmed_at)
+      from public.event_confirms ec
+      left join public.profiles p on p.id = ec.user_id
+      where ec.event_id = re.id
+        and ec.user_id <> re.author_id
+        and not coalesce(p.is_admin, false)
     );
 
 -- Historical rows can only be reconstructed from the current snapshot; older overwritten
@@ -103,20 +111,26 @@ begin
   -- The author may refresh TTL, but is never counted as an independent driver.
   -- An admin retains TTL-refresh ability; a repeat within 10 minutes does not
   -- rewrite trust time or increase the independent count.
-  if v_event.author_id <> auth.uid()
-     and (v_last is null or v_last <= now() - interval '10 minutes') then
-    insert into public.event_confirms (event_id, user_id, confirmed_at)
-    values (p_event_id, auth.uid(), now())
-    on conflict (event_id, user_id) do update set confirmed_at = excluded.confirmed_at;
+  if v_event.author_id <> auth.uid() then
+    -- Admin actions remain auditable and may refresh TTL, but never enter the
+    -- driver snapshot used for independent confirmation counts.
+    if not coalesce(v_is_admin, false) then
+      insert into public.event_confirms (event_id, user_id, confirmed_at)
+      values (p_event_id, auth.uid(), now())
+      on conflict (event_id, user_id) do update set confirmed_at = excluded.confirmed_at;
+    end if;
 
     insert into public.event_confirmation_history (event_id, user_id, observed_at, received_at, is_admin)
     values (p_event_id, auth.uid(), v_observed_at, now(), coalesce(v_is_admin, false));
   end if;
 
-  select count(*)::integer, max(confirmed_at)
+  select count(*)::integer, max(ec.confirmed_at)
     into v_confirm_count, v_last_independent
-  from public.event_confirms
-  where event_id = p_event_id and user_id <> v_event.author_id;
+  from public.event_confirms ec
+  left join public.profiles p on p.id = ec.user_id
+  where ec.event_id = p_event_id
+    and ec.user_id <> v_event.author_id
+    and not coalesce(p.is_admin, false);
 
   v_type := v_event.type;
   v_ttl_mins := case v_type
