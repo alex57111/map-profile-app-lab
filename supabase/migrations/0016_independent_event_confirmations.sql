@@ -25,32 +25,32 @@ create index if not exists event_confirmation_history_event_time_idx
 alter table public.event_confirmation_history enable row level security;
 revoke all on public.event_confirmation_history from public, anon, authenticated;
 
--- Backfill only non-author, non-admin driver confirmations.
-update public.road_events re
-set independent_confirmations = (
-      select count(*)::integer
-      from public.event_confirms ec
-      left join public.profiles p on p.id = ec.user_id
-      where ec.event_id = re.id
-        and ec.user_id <> re.author_id
-        and not coalesce(p.is_admin, false)
-    ),
-    last_independent_confirmed_at = (
-      select max(ec.confirmed_at)
-      from public.event_confirms ec
-      left join public.profiles p on p.id = ec.user_id
-      where ec.event_id = re.id
-        and ec.user_id <> re.author_id
-        and not coalesce(p.is_admin, false)
-    );
-
 -- Historical rows can only be reconstructed from the current snapshot; older overwritten
--- confirmation timestamps were not retained by the previous schema.
+-- confirmation timestamps were not retained by the previous schema. Capture the role at
+-- migration time so later profile-role changes cannot rewrite historical trust attribution.
 insert into public.event_confirmation_history (event_id, user_id, observed_at, received_at, is_admin)
 select ec.event_id, ec.user_id, ec.confirmed_at, ec.confirmed_at, coalesce(p.is_admin, false)
 from public.event_confirms ec
 join public.road_events re on re.id = ec.event_id and re.author_id <> ec.user_id
 left join public.profiles p on p.id = ec.user_id;
+
+-- The history is the durable source for independent-driver counts. Count distinct users,
+-- not confirmation rows: one driver may confirm again after the 10-minute cooldown.
+update public.road_events re
+set independent_confirmations = (
+      select count(distinct h.user_id)::integer
+      from public.event_confirmation_history h
+      where h.event_id = re.id
+        and h.user_id <> re.author_id
+        and not h.is_admin
+    ),
+    last_independent_confirmed_at = (
+      select max(h.received_at)
+      from public.event_confirmation_history h
+      where h.event_id = re.id
+        and h.user_id <> re.author_id
+        and not h.is_admin
+    );
 
 -- Backward-compatible wrapper for existing one-argument clients.
 create or replace function public.confirm_event_relevant(p_event_id uuid)
@@ -124,13 +124,12 @@ begin
     values (p_event_id, auth.uid(), v_observed_at, now(), coalesce(v_is_admin, false));
   end if;
 
-  select count(*)::integer, max(ec.confirmed_at)
+  select count(distinct h.user_id)::integer, max(h.received_at)
     into v_confirm_count, v_last_independent
-  from public.event_confirms ec
-  left join public.profiles p on p.id = ec.user_id
-  where ec.event_id = p_event_id
-    and ec.user_id <> v_event.author_id
-    and not coalesce(p.is_admin, false);
+  from public.event_confirmation_history h
+  where h.event_id = p_event_id
+    and h.user_id <> v_event.author_id
+    and not h.is_admin;
 
   v_type := v_event.type;
   v_ttl_mins := case v_type
