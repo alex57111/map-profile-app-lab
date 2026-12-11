@@ -1,4 +1,5 @@
 import type { RoadEvent } from "../types/event"
+import type { Coords } from "../types/geo"
 
 export function buildOsmSpeedZoneStageQuery(
   lat: number,
@@ -160,6 +161,59 @@ export function parseOsmSpeedZoneResponse(value: unknown): RoadEvent[] {
     })
   }
   return zones
+}
+
+/**
+ * Keep a speed zone while its from-to segment intersects the current GPS radius.
+ * Checking only the endpoints would incorrectly drop long zones crossing the circle.
+ */
+export function filterOsmSpeedZonesWithinRadius(
+  zones: RoadEvent[],
+  center: Coords,
+  radiusM: number,
+): RoadEvent[] {
+  if (!Number.isFinite(radiusM) || radiusM < 0) {
+    throw new RangeError("Invalid OSM speed-zone radius")
+  }
+
+  const metresPerDegree = 111_320
+  const longitudeScale = metresPerDegree * Math.max(
+    Math.abs(Math.cos(center.lat * Math.PI / 180)),
+    1e-6,
+  )
+  const toLocal = (lat: number, lng: number) => {
+    let deltaLng = lng - center.lng
+    if (deltaLng > 180) deltaLng -= 360
+    if (deltaLng < -180) deltaLng += 360
+    return {
+      x: deltaLng * longitudeScale,
+      y: (lat - center.lat) * metresPerDegree,
+    }
+  }
+
+  return zones.filter((zone) => {
+    if (
+      !Number.isFinite(zone.lat) || !Number.isFinite(zone.lng) ||
+      Math.abs(zone.lat) > 90 || Math.abs(zone.lng) > 180
+    ) return false
+
+    const start = toLocal(zone.lat, zone.lng)
+    const endLat = zone.endLat ?? zone.lat
+    const endLng = zone.endLng ?? zone.lng
+    if (
+      !Number.isFinite(endLat) || !Number.isFinite(endLng) ||
+      Math.abs(endLat) > 90 || Math.abs(endLng) > 180
+    ) return Math.hypot(start.x, start.y) <= radiusM
+
+    const end = toLocal(endLat, endLng)
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    const lengthSquared = dx * dx + dy * dy
+    const t = lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, -(start.x * dx + start.y * dy) / lengthSquared))
+    return Math.hypot(start.x + t * dx, start.y + t * dy) <= radiusM
+  })
 }
 
 /**
