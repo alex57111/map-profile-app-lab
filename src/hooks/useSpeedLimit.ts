@@ -60,17 +60,24 @@ export function useSpeedLimit(position: GPSPosition | null): number | null {
   const lastKeyRef = useRef<string>('')
 
   useEffect(() => {
-    if (!position) return
+    if (!position) {
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = null
+      lastKeyRef.current = ''
+      setLimit(null)
+      return
+    }
 
     const key = geohashApprox(position.lat, position.lng)
     if (key === lastKeyRef.current) return
     lastKeyRef.current = key
+    const requestKey = key
 
     // Дебаунс 2 сек чтобы не спамить API при быстрой езде
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
       const l = await fetchSpeedLimit(position.lat, position.lng)
-      setLimit(l)
+      if (lastKeyRef.current === requestKey) setLimit(l)
     }, 2000)
 
     return () => {

@@ -8,6 +8,7 @@ import "leaflet/dist/leaflet.css"
 import type { RoadEvent } from "../../types/event"
 import type { OnlineUser } from "../../types/user"
 import type { GPSPosition, Coords } from "../../types/geo"
+import type { GpsQuality } from "../../engines/gpsQuality"
 import { EVENT_TYPE_CONFIG, isCameraStale } from "../../types/event"
 import { useDraggable } from "../../hooks/useDraggable"
 import type { Route } from "../../hooks/useRoute"
@@ -94,6 +95,7 @@ export const clampZoom = (z: number) => Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_
 
 interface Props {
   position: GPSPosition | null
+  gpsQuality: GpsQuality
   events: RoadEvent[]
   onlineUsers: OnlineUser[]
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
@@ -113,7 +115,7 @@ interface Props {
 const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
-  position, events, onlineUsers, osmCameras = [],
+  position, gpsQuality, events, onlineUsers, osmCameras = [],
   autoCenter, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
@@ -121,6 +123,7 @@ export function LeafletMap({
   const internalMapRef = useRef<L.Map | null>(null)
   const mapRef = externalMapRef ?? internalMapRef
   const ownMarkerRef = useRef<L.Marker | null>(null)
+  const ownAccuracyCircleRef = useRef<L.Circle | null>(null)
   const clusterGroupRef = useRef<MCGroup>(null)
   const eventMarkersRef = useRef<Map<string, L.Marker>>(new Map())
   const osmMarkersRef = useRef<Map<string, L.Marker>>(new Map())
@@ -225,6 +228,7 @@ export function LeafletMap({
       el.removeEventListener("touchcancel", onTouchEnd)
       map.remove(); mapRef.current = null; clusterGroupRef.current = null
       ownMarkerRef.current = null
+      ownAccuracyCircleRef.current = null
       eventMarkersRef.current.clear()
       osmMarkersRef.current.clear()
       userMarkersRef.current.clear()
@@ -236,7 +240,15 @@ export function LeafletMap({
   // Позиция пользователя
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !position) return
+    if (!map) return
+    if (!position || gpsQuality === 'none') {
+      ownMarkerRef.current?.remove()
+      ownMarkerRef.current = null
+      ownAccuracyCircleRef.current?.remove()
+      ownAccuracyCircleRef.current = null
+      prevPosRef.current = null
+      return
+    }
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
       ownMarkerRef.current = L.marker(latlng, {
@@ -246,6 +258,22 @@ export function LeafletMap({
       ownMarkerRef.current.setLatLng(latlng)
       ownMarkerRef.current.setIcon(arrowSvg(position.heading, undefined, OWN_ARROW_SIZE))
     }
+    if (gpsQuality === 'poor') {
+      const radius = Math.max(1, position.accuracy || 1)
+      if (!ownAccuracyCircleRef.current) {
+        ownAccuracyCircleRef.current = L.circle(latlng, {
+          radius, color: '#EAB308', weight: 2, opacity: 0.65,
+          fillColor: '#FACC15', fillOpacity: 0.14, interactive: false,
+        }).addTo(map)
+      } else {
+        ownAccuracyCircleRef.current.setLatLng(latlng)
+        ownAccuracyCircleRef.current.setRadius(radius)
+      }
+    } else if (ownAccuracyCircleRef.current) {
+      ownAccuracyCircleRef.current.remove()
+      ownAccuracyCircleRef.current = null
+    }
+
     // Скорость для автозума: берём большую из заявленной и вычисленной по
     // смещению между фиксами (Telegram LocationManager может отдавать speed=0).
     const prev = prevPosRef.current
@@ -282,7 +310,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, gpsQuality]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {

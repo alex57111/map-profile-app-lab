@@ -1,7 +1,7 @@
 
 import { db, supabase } from "../../supabase"
 import { Sentry } from "../../sentry"
-import type { EventsAdapter } from "../interface"
+import type { EventsAdapter, EventsSyncStatus } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { applyChange, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
 
@@ -59,7 +59,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
     const { error } = await (db as any).rpc("confirm_event_relevant", { p_event_id: eventId })
     if (error) throw new Error(String(error.message))
   },
-  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
+  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void, onStatus?: (status: EventsSyncStatus) => void): () => void {
     // v2.51: вместо полного рефетча таблицы на каждое изменение клиент держит Map строк и применяет к ней
     // realtime-изменения (eventsMerge.ts, тесты scripts/eventsMerge.test.ts). Полная загрузка — при старте,
     // после обрыва канала, при возврате на экран и раз в 5 минут (страховка). Набор событий по-прежнему
@@ -75,7 +75,13 @@ export const supabaseEventsAdapter: EventsAdapter = {
     let buffer: RtPayload[] = []   // изменения, пришедшие во время загрузки — применим поверх свежего снимка
     let broken = false
     let lastSync = 0
+    let hasSnapshot = false
+    let lastSuccessAt: number | undefined
+    let channelState: EventsSyncStatus["channelState"] = "connecting"
 
+    const reportStatus = (syncState: EventsSyncStatus["syncState"]) => {
+      if (!disposed) onStatus?.({ syncState, channelState, hasData: hasSnapshot, lastSuccessAt })
+    }
     const emit = () => { if (!disposed) onUpdate(Array.from(rows.values()).map(toEvent)) }
 
     async function fetchAll(op: string): Promise<Map<string, EventRow> | null> {
@@ -100,13 +106,30 @@ export const supabaseEventsAdapter: EventsAdapter = {
       fetching = true
       buffer = []
       lastSync = Date.now()
+      reportStatus("loading")
       try {
-        const fresh = await fetchAll(op)
-        if (disposed || !fresh) return
+        let fresh: Map<string, EventRow> | null
+        try {
+          fresh = await fetchAll(op)
+        } catch (e) {
+          if (!disposed) {
+            Sentry.captureException(e, { tags: { op: `subscribeToEvents.${op}` } })
+            reportStatus("error")
+          }
+          return
+        }
+        if (disposed) return
+        if (!fresh) {
+          reportStatus("error")
+          return
+        }
         const now = Date.now()
         for (const p of buffer) applyChange(fresh, p, now)
         rows = fresh
+        hasSnapshot = true
+        lastSuccessAt = now
         emit()
+        reportStatus("ready")
       } finally { fetching = false; buffer = [] }
     }
 
@@ -123,17 +146,26 @@ export const supabaseEventsAdapter: EventsAdapter = {
         // обычным try/catch вокруг подписки — нужен колбэк .subscribe().
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           broken = true
+          channelState = "error"
+          reportStatus(hasSnapshot ? "ready" : "error")
           Sentry.captureException(err ?? new Error(`road_events channel status: ${status}`), {
             tags: { op: 'subscribeToEvents.channel', status },
           })
         } else if (status === "CLOSED") {
           broken = true
-        } else if (status === "SUBSCRIBED" && broken) {
-          broken = false
-          void resync("reconnectFetch") // пока канал был оборван, изменения могли пройти мимо
+          channelState = "closed"
+          reportStatus(hasSnapshot ? "ready" : "error")
+        } else if (status === "SUBSCRIBED") {
+          channelState = "subscribed"
+          reportStatus(hasSnapshot ? "ready" : "loading")
+          if (broken) {
+            broken = false
+            void resync("reconnectFetch")
+          } // пока канал был оборван, изменения могли пройти мимо
         }
       })
 
+    reportStatus("loading")
     void resync("initialFetch")
     const resyncTimer = setInterval(() => void resync("periodicFetch"), RESYNC_MS)
     const purgeTimer = setInterval(() => { if (!fetching && purgeExpired(rows, Date.now())) emit() }, PURGE_MS)

@@ -4,6 +4,7 @@ import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
 import { notifyEventCreated, syncEventPosts } from '../lib/notifyEvent'
 import type { RoadEvent, CreateEventPayload } from '../types/event'
+import type { EventsSyncStatus } from '../lib/adapters/interface'
 import type { Coords } from '../types/geo'
 
 export interface MapBounds { minLat: number; maxLat: number; minLng: number; maxLng: number }
@@ -13,14 +14,16 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const { status: authStatus } = useAuth()
   const [events, setEvents] = useState<RoadEvent[]>([])
   const [creating, setCreating] = useState(false)
+  const [eventsStatus, setEventsStatus] = useState<EventsSyncStatus>({ syncState: 'loading', channelState: 'connecting', hasData: false })
   const unsubRef = useRef<(() => void) | null>(null)
 
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
-    const unsub = eventsAdapter.subscribeToEvents((all) => {
-      setEvents(all)
-    })
+    const unsub = eventsAdapter.subscribeToEvents(
+      (all) => { setEvents(all) },
+      (status) => { setEventsStatus(status) },
+    )
     unsubRef.current = unsub
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
     return () => { unsub(); unsubRef.current = null }
@@ -72,7 +75,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
     }
   }, [eventsAdapter])
 
-  return { events, createEvent, voteOnEvent, confirmEventRelevant, creating }
+  return { events, eventsStatus, createEvent, voteOnEvent, confirmEventRelevant, creating }
 }
 
 export function boundsFromCenter(center: Coords, radiusKm = 5): MapBounds {

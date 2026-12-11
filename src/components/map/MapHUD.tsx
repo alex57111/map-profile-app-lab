@@ -6,10 +6,20 @@ import { useDraggable } from '../../hooks/useDraggable'
 import { EVENT_TYPE_CONFIG } from '../../types/event'
 import { COUNTED_TYPES, type EventCounts } from '../../hooks/useNearbyEventCounts'
 import { gpsQuality, type GpsQuality } from '../../engines/gpsQuality'
+import { useBrowserNetworkStatus } from '../../hooks/useBrowserNetworkStatus'
+import type { OsmStageLoadStatus } from '../../types/osm'
+import type { EventsSyncStatus } from '../../lib/adapters/interface'
 
 // Заход 53: onlineCount — число пользователей онлайн; передаётся только админу
 // (у остальных undefined/null — счётчик не показывается).
-interface Props { gps: GPSState; counts: EventCounts | null; onlineCount?: number | null }
+interface Props {
+  gps: GPSState
+  counts: EventCounts | null
+  onlineCount?: number | null
+  eventsStatus: EventsSyncStatus
+  camerasStatus: OsmStageLoadStatus
+  zonesStatus: OsmStageLoadStatus
+}
 
 // Заход 46: цвет всей плашки = качество связи GPS (gpsQuality): зелёный —
 // уверенная, жёлтый — плохая, красный — нет связи / очень плохая (+ надпись).
@@ -18,6 +28,52 @@ const QUALITY_BG: Record<GpsQuality, string> = {
   good: 'rgba(22,163,74,0.13)',
   poor: 'rgba(202,138,4,0.13)',
   none: 'rgba(220,38,38,0.13)',
+}
+
+const NETWORK_COLOR = {
+  online: '#16a34a',
+  offline: '#dc2626',
+  unknown: '#6b7280',
+} as const
+
+const NETWORK_LABEL = {
+  online: 'Сеть браузера: подключена; доступность серверов не проверена',
+  offline: 'Сеть браузера: отключена',
+  unknown: 'Сеть браузера: состояние неизвестно',
+} as const
+
+type DataState = 'idle' | 'loading' | 'ready' | 'error'
+const DATA_COLOR: Record<DataState, string> = {
+  idle: '#6b7280',
+  loading: '#ca8a04',
+  ready: '#16a34a',
+  error: '#dc2626',
+}
+
+const DATA_STATE_LABEL: Record<DataState, string> = {
+  idle: 'ожидание',
+  loading: 'загрузка',
+  ready: 'данные получены',
+  error: 'ошибка загрузки',
+}
+
+function DataIndicator({ label, shortLabel, state, detail }: { label: string; shortLabel: string; state: DataState; detail?: string }) {
+  const title = `${label}: ${DATA_STATE_LABEL[state]}${detail ? `; ${detail}` : ''}`
+  return (
+    <span role="img" aria-label={title} title={title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <span aria-hidden style={{
+        width: 7, height: 7, borderRadius: '50%', backgroundColor: DATA_COLOR[state],
+        boxShadow: '0 0 0 1px rgba(0,0,0,0.18)', flexShrink: 0,
+      }} />
+      <span aria-hidden>{shortLabel}</span>
+    </span>
+  )
+}
+
+function getEventsIndicatorState(status: EventsSyncStatus): DataState {
+  if (status.syncState === 'error' || status.channelState === 'error' || status.channelState === 'closed') return 'error'
+  if (status.syncState === 'loading' || status.channelState === 'connecting') return 'loading'
+  return status.syncState
 }
 
 // Заход 45: плашка перетаскивается в любое место; у левого/правого края
@@ -31,12 +87,13 @@ type Dock = 'left' | 'right' | null
 interface HudPlace { x: number; y: number; dock: Dock }
 let hudPlace: HudPlace | null = null // null = стандартное место: вверху по центру
 
-export function MapHUD({ gps, counts, onlineCount }: Props) {
+export function MapHUD({ gps, counts, onlineCount, eventsStatus, camerasStatus, zonesStatus }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [place, setPlaceState] = useState<HudPlace | null>(hudPlace)
   const setPlace = (p: HudPlace | null) => { hudPlace = p; setPlaceState(p) }
   const drag = useRef<{ dx: number; dy: number } | null>(null)
   const vertical = place?.dock != null
+  const networkStatus = useBrowserNetworkStatus()
 
   // Качество зависит от времени (фикс «стареет»), поэтому раз в секунду пересчитываем.
   const [now, setNow] = useState(() => Date.now())
@@ -101,6 +158,27 @@ export function MapHUD({ gps, counts, onlineCount }: Props) {
         touchAction: 'none',
       }}
     >
+      <span
+        role="status"
+        aria-label={NETWORK_LABEL[networkStatus]}
+        title={NETWORK_LABEL[networkStatus]}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+      >
+        <span aria-hidden style={{
+          width: 7, height: 7, borderRadius: '50%',
+          backgroundColor: NETWORK_COLOR[networkStatus],
+          boxShadow: '0 0 0 1px rgba(0,0,0,0.18)',
+          flexShrink: 0,
+        }} />
+        сеть
+      </span>
+      <DataIndicator
+        label="события" shortLabel="соб"
+        state={getEventsIndicatorState(eventsStatus)}
+        detail={`realtime: ${eventsStatus.channelState}${eventsStatus.hasData ? '; снимок получен' : '; снимка ещё нет'}`}
+      />
+      <DataIndicator label="камеры" shortLabel="кам" state={camerasStatus.state} detail={camerasStatus.completedRadiusKm > 0 ? `загружено до ${camerasStatus.completedRadiusKm} км` : 'данных ещё нет'} />
+      <DataIndicator label="зоны" shortLabel="зон" state={zonesStatus.state} detail={zonesStatus.completedRadiusKm > 0 ? `загружено до ${zonesStatus.completedRadiusKm} км` : 'данных ещё нет'} />
       {COUNTED_TYPES.map((t, i) => (
         <Fragment key={t}>
           {/* v2.43: разделитель между счётчиками — 2 px КРАСНЫЙ (v2.47) + светлая окантовка (виден и на тёмном фоне), не сжимается */}

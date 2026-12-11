@@ -107,7 +107,13 @@ export function useProximityAlerts(
 
   // Обработка каждого фикса.
   useEffect(() => {
-    if (failedRef.current || !position || !coreRef.current) return
+    if (!position) {
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
+      setActive([])
+      try { coreRef.current?.engine.resync() } catch { /* ignore stale track */ }
+      return
+    }
+    if (failedRef.current || !coreRef.current) return
     try {
       const hits = coreRef.current.engine.update({
         lat: position.lat, lng: position.lng, heading: position.heading,

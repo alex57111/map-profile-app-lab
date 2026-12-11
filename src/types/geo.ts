@@ -1,6 +1,8 @@
 export interface Coords { lat: number; lng: number }
 export interface GPSPosition extends Coords {
   heading: number; speed: number; accuracy: number; timestamp: number
+  /** Direction of travel only when supported by a moving, sufficiently accurate GPS fix. */
+  travelHeading?: number | null
 }
 export type GPSStatus = 'idle' | 'acquiring' | 'active' | 'lost' | 'denied' | 'error'
 export interface GPSState {

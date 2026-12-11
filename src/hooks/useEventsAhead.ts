@@ -45,7 +45,14 @@ export function useEventsAhead(
 
   // Обновляем distanceM в реальном времени (живой счётчик в алерте)
   useEffect(() => {
-    if (!position || alerts.length === 0) return
+    if (!position) {
+      if (dismissTimerRef.current) { clearTimeout(dismissTimerRef.current); dismissTimerRef.current = null }
+      setAlerts([])
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel()
+      if ("vibrate" in navigator) navigator.vibrate(0)
+      return
+    }
+    if (alerts.length === 0) return
     try {
       const { haversineMetres } = require("../engines/haversine") as typeof import("../engines/haversine")
       setAlerts((prev) =>

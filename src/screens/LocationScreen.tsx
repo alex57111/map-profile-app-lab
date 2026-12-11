@@ -23,6 +23,7 @@ import { fetchIpLocation } from "../lib/ipLocation"
 import { useIdleTimer } from "../hooks/useIdleTimer"
 import { COLORS, TAB_HEIGHT } from "../components/ui/tokens"
 import { useGPS } from "../hooks/useGPS"
+import { gpsQuality } from "../engines/gpsQuality"
 import { useMapEvents } from "../hooks/useMapEvents"
 import { usePresence } from "../hooks/usePresence"
 import { useNearbyEventCounts } from "../hooks/useNearbyEventCounts"
@@ -37,6 +38,8 @@ import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
 import { useOsmCameras } from "../hooks/useOsmCameras"
+import type { OsmStageLoadStatus } from "../types/osm"
+import { useVisibleOsmCameras } from "../hooks/useVisibleOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
 import type { RoadEvent, EventType } from "../types/event"
@@ -63,6 +66,14 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const [gpsClock, setGpsClock] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setGpsClock(Date.now()), 1_000)
+    return () => clearInterval(id)
+  }, [])
+  const gpsQualityNow = gpsQuality(gps, gpsClock)
+  const goodPosition = gpsQualityNow === 'good' ? gps.position : null
+  const visibleGpsPosition = gpsQualityNow === 'none' ? null : gps.position
   const mapRef = useRef<L.Map | null>(null)
 
   // Гейт Да/Нет — только внутри Telegram Mini App (см. AGENT_LOG.md заход 25).
@@ -117,29 +128,47 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [mapCenter, setMapCenter] = useState<Coords>(startCenter)
   const [zoom, setZoom] = useState(14)
 
-  const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
-  const { onlineUsers, onlineCount } = usePresence(gps.position)
-  const osmZones = useOsmSpeedZones(mapCenter)
+  const { events, eventsStatus, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
+  const { onlineUsers, onlineCount } = usePresence(gps.position, gpsQualityNow)
+  // TASK-01: географические OSM-запросы разрешены только вокруг текущего
+  // достоверного GPS fix. Не используем mapCenter: он может быть lastFix или
+  // DEFAULT_CENTER и не должен становиться источником геозапросов.
+  const [zoneLoadStatus, setZoneLoadStatus] = useState<OsmStageLoadStatus>({
+    firstStage: "idle",
+    state: "idle",
+    completedRadiusKm: 0,
+  })
+  const osmZones = useOsmSpeedZones(goodPosition, setZoneLoadStatus)
   const combinedEvents = [...events, ...osmZones]
   // Оповещения о событиях (заход 37). Основной — новый модуль
   // useProximityAlerts (срабатывание по пересечению радиуса). Старый
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
   // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
   // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  const proximity = useProximityAlerts(gps.position, combinedEvents)
-  const legacy = useEventsAhead(gps.position, proximity.failed ? combinedEvents : NO_EVENTS)
+  const proximity = useProximityAlerts(goodPosition, combinedEvents)
+  const legacy = useEventsAhead(goodPosition, proximity.failed ? combinedEvents : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
   const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
-  const speedLimit = useSpeedLimit(gps.position)
-  const osmCameras = useOsmCameras(mapCenter)
+  const speedLimit = useSpeedLimit(goodPosition)
+  const [cameraLoadStatus, setCameraLoadStatus] = useState<OsmStageLoadStatus>({
+    firstStage: "idle",
+    state: "idle",
+    completedRadiusKm: 0,
+  })
+  const osmCameras = useOsmCameras(goodPosition, setCameraLoadStatus)
+  const visibleOsmCameras = useVisibleOsmCameras(osmCameras, goodPosition)
   // Счётчики событий по типам в радиусе 50 км от позиции (плашка MapHUD, заход 45).
-  const eventCounts = useNearbyEventCounts(gps.position, events, osmCameras)
+  const eventCounts = useNearbyEventCounts(goodPosition, events, osmCameras)
   const {
     routes, activeRoute, loading: routeLoading, selecting,
     buildRoute, selectRoute, clearRoute, checkDeviation, updateProgress,
-  } = useRoute()
+  } = useRoute(gpsQualityNow === 'good')
 
-  useAverageSpeedZone(gps.position, combinedEvents)
+  useAverageSpeedZone(goodPosition, combinedEvents)
+
+  useEffect(() => {
+    if (gpsQualityNow !== 'good' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [gpsQualityNow])
   // Не гасить экран, пока открыта Карта (заход 35) — управляется переключателем
   // "Не выключать экран" в Профиле (по умолчанию вкл). Раньше держался только
   // при построенном маршруте.
@@ -196,10 +225,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
   // Навигация — checkDeviation + updateProgress
   useEffect(() => {
-    if (!gps.position || !activeRoute) return
-    void checkDeviation(gps.position.lat, gps.position.lng)
-    void updateProgress(gps.position.lat, gps.position.lng)
-  }, [gps.position?.lat, gps.position?.lng]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (gpsQualityNow !== 'good' || !goodPosition || !activeRoute) return
+    void checkDeviation(goodPosition.lat, goodPosition.lng)
+    void updateProgress(goodPosition.lat, goodPosition.lng)
+  }, [gpsQualityNow, goodPosition?.lat, goodPosition?.lng, activeRoute]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Заход 57: нет GPS и нет последней позиции → через 4 с приблизительный центр карты по IP
   // (город), чтобы не открывалась Москва для всех. Только если пользователь карту не двигал
@@ -306,14 +335,14 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const handleFABPress = useCallback(() => {
     if (selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
-    const center = gps.position
-      ? { lat: gps.position.lat, lng: gps.position.lng }
+    const center = goodPosition
+      ? { lat: goodPosition.lat, lng: goodPosition.lng }
       : mapCenterRef.current
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [gps.position, selecting, authStatus])
+  }, [goodPosition, selecting, authStatus])
 
   const handleRecenter = useCallback(() => {
-    const map = mapRef.current; if (!map) return
+    const map = mapRef.current; if (!map || gpsQualityNow === 'none' || !gps.position) return
     if (gps.position) {
       // Зум как в навигаторе (заход 38): по текущей скорости + смещение пользователя.
       autoZoom.reset(gps.position.speed * 3.6)
@@ -322,7 +351,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       map.setView([gps.position.lat, gps.position.lng], z, { animate: true, duration: 0.6 })
     }
     setAutoCenter(true)
-  }, [gps.position])
+  }, [gps.position, gpsQualityNow])
 
   // Авто-возврат камеры на позицию — как в навигаторе (заход 31,
   // AGENT_LOG.md): если пользователь увёл карту вручную (autoCenter стал
@@ -342,12 +371,12 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
   const handleSearchSelect = useCallback(async (coords: Coords) => {
     setDestination(coords)
-    const from = gps.position
-      ? { lat: gps.position.lat, lng: gps.position.lng }
+    const from = goodPosition
+      ? { lat: goodPosition.lat, lng: goodPosition.lng }
       : mapCenterRef.current
     await buildRoute(from, coords)
     setAutoCenter(false)
-  }, [gps.position, buildRoute])
+  }, [goodPosition, buildRoute])
 
   const handleRouteClick = useCallback((route: Route) => {
     selectRoute(route)
@@ -357,7 +386,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     clearRoute(); setDestination(null)
   }, [clearRoute])
 
-  const speedKmh = gps.position ? gps.position.speed * 3.6 : 0
+  const speedKmh = goodPosition ? goodPosition.speed * 3.6 : 0
   const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
@@ -385,10 +414,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   return (
     <div style={wrapStyle}>
       <LeafletMap
-        position={gps.position}
+        position={visibleGpsPosition}
+        gpsQuality={gpsQualityNow}
         events={combinedEvents}
         onlineUsers={onlineUsers}
-        osmCameras={osmCameras}
+        osmCameras={visibleOsmCameras}
         autoCenter={autoCenter}
         routes={routes}
         activeRoute={activeRoute}
@@ -418,7 +448,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       {navActive && (
-        <NavigationPanel route={activeRoute} position={gps.position} onClear={handleClearRoute} />
+        <NavigationPanel route={activeRoute} position={goodPosition} onClear={handleClearRoute} />
       )}
 
       {/* Поиск адреса скрыт (заход 27) — см. комментарий у импорта выше.
@@ -442,11 +472,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       {!alertVisible && !activeRoute && !selecting && (
-        <MapHUD gps={gps} counts={eventCounts} onlineCount={onlineCount} />
+        <MapHUD gps={gps} counts={eventCounts} onlineCount={onlineCount} eventsStatus={eventsStatus} camerasStatus={cameraLoadStatus} zonesStatus={zoneLoadStatus} />
       )}
 
-      {speedKmh > 2 && !alertVisible && (
-        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} />
+      {(gpsQualityNow !== 'good' || speedKmh > 2) && !alertVisible && (
+        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} available={gpsQualityNow === 'good'} />
       )}
 
       {routeLoading && (
@@ -505,7 +535,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
       <AddEventSheet
         coords={addSheetOpen ? pendingCoords : null}
-        userHeading={gps.position?.heading}
+        userHeading={goodPosition?.heading}
         onCreate={handleCreateEvent}
         onClose={() => { setAddSheetOpen(false); setPendingCoords(null) }}
         creating={creating}

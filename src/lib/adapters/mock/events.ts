@@ -1,5 +1,5 @@
 
-import type { EventsAdapter } from "../interface"
+import type { EventsAdapter, EventsSyncStatus } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { EVENT_TYPE_CONFIG } from "../../../types/event"
 
@@ -141,9 +141,10 @@ export const mockEventsAdapter: EventsAdapter = {
     notifySubscribers()
   },
 
-  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
+  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void, onStatus?: (status: EventsSyncStatus) => void): () => void {
     subscribers.push(onUpdate)
     onUpdate(activeEvents())
+    onStatus?.({ syncState: "ready", channelState: "not_applicable", hasData: true, lastSuccessAt: Date.now() })
     return () => {
       const idx = subscribers.indexOf(onUpdate)
       if (idx !== -1) subscribers.splice(idx, 1)
