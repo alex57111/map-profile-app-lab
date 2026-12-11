@@ -67,6 +67,7 @@ const TELEGRAM_POLL_MS = 2_000
 // Заход 46: защиты от «GPS не работает».
 const TG_CALL_TIMEOUT_MS = 5_000   // getLocation/init иногда не отвечают вообще
 const GOOD_ACC_M = 100             // выше — фикс считается неточным
+const TRUSTED_HEARTBEAT_ACC_M = 50 // совпадает с порогом gpsQuality для good
 const COARSE_ACC_M = 5_000         // ещё выше — вообще не показываем
 const GOOD_WINDOW_MS = 15_000      // неточные фиксы режем, только если недавно был точный
 const GAP_RESET_MS = 30_000        // после такой паузы фильтры и калман сбрасываются
@@ -322,7 +323,7 @@ export class GPSEngine {
       heading,
       speed,
     })
-    reportHeartbeat(travelHeading, accuracy <= GOOD_ACC_M)
+    reportHeartbeat(travelHeading, accuracy <= TRUSTED_HEARTBEAT_ACC_M)
 
     if (now - this.lastEmitTime < this.opts.minIntervalMs) return
     const dist = haversineMetres(this.lastEmitLat, this.lastEmitLng, this.kalman.lat, this.kalman.lng)
