@@ -1,7 +1,7 @@
 // Запуск: node --experimental-strip-types scripts/gpsQuality.test.ts
 // Качество связи GPS для плашки: good (зелёный) / poor (жёлтый) / none (красный).
 import assert from 'node:assert/strict'
-import { gpsQuality } from '../src/engines/gpsQuality.ts'
+import { gpsQuality, shouldRecoverGpsStatus } from '../src/engines/gpsQuality.ts'
 import type { GPSState } from '../src/types/geo.ts'
 
 const tests: Array<[string, () => void]> = []
@@ -9,6 +9,17 @@ const t = (n: string, f: () => void) => tests.push([n, f])
 
 const NOW = 1_000_000
 const st = (p: Partial<GPSState>): GPSState => ({ position: null, status: 'active', error: null, ...p })
+
+t('trusted heartbeat recovers lost/error/acquiring only when a position exists', () => {
+  assert.equal(shouldRecoverGpsStatus('lost', true, true), true)
+  assert.equal(shouldRecoverGpsStatus('error', true, true), true)
+  assert.equal(shouldRecoverGpsStatus('acquiring', true, true), true)
+  assert.equal(shouldRecoverGpsStatus('lost', false, true), false)
+  assert.equal(shouldRecoverGpsStatus('lost', true, false), false)
+  assert.equal(shouldRecoverGpsStatus('denied', true, true), false)
+  assert.equal(shouldRecoverGpsStatus('idle', true, true), false)
+  assert.equal(shouldRecoverGpsStatus('active', true, true), false)
+})
 
 t('denied и idle — всегда none', () => {
   assert.equal(gpsQuality(st({ status: 'denied', lastFixAt: NOW }), NOW), 'none')

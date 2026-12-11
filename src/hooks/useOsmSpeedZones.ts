@@ -9,6 +9,7 @@ import {
 import {
   buildOsmSpeedZoneStageQuery,
   mergeOsmSpeedZones,
+  filterOsmSpeedZonesWithinRadius,
   parseOsmSpeedZoneResponse,
 } from "../engines/osmSpeedZoneStages"
 import type { OsmStageLoadStatus } from "../types/osm"
@@ -93,6 +94,7 @@ export function useOsmSpeedZones(
       activeRequestRef.current?.controller.abort()
       activeRequestRef.current = null
       lastCenterRef.current = null
+      setZones([])
       statusCallbackRef.current?.({ firstStage: "idle", state: "idle", completedRadiusKm: 0 })
       return
     }
@@ -174,7 +176,11 @@ export function useOsmSpeedZones(
         }
 
         accumulated = mergeOsmSpeedZones(accumulated, stageZones)
-        setZones((current) => mergeOsmSpeedZones(current, accumulated))
+        setZones((current) => filterOsmSpeedZonesWithinRadius(
+          mergeOsmSpeedZones(current, accumulated),
+          center,
+          50_000,
+        ))
         previousRadiusKm = radiusKm
         statusCallbackRef.current?.({
           firstStage: "ready",

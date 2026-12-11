@@ -1,4 +1,4 @@
-import type { GPSState } from '../types/geo'
+import type { GPSState, GPSStatus } from '../types/geo'
 
 // Заход 46: качество связи GPS для плашки. good — зелёный, poor — жёлтый,
 // none — красный («нет связи»).
@@ -12,6 +12,15 @@ const POOR_ACC_M = 150
 
 const rank: Record<GpsQuality, number> = { good: 0, poor: 1, none: 2 }
 const worst = (a: GpsQuality, b: GpsQuality): GpsQuality => (rank[a] >= rank[b] ? a : b)
+
+/** A trusted fresh fix may recover lost/error/acquiring, but never override an explicit denial. */
+export function shouldRecoverGpsStatus(
+  status: GPSStatus,
+  hasPosition: boolean,
+  trustedGoodFix: boolean,
+): boolean {
+  return hasPosition && trustedGoodFix && status !== 'idle' && status !== 'denied' && status !== 'active'
+}
 
 export function gpsQuality(gps: GPSState, now: number): GpsQuality {
   // 'lost' означает, что источник явно сообщил об отсутствии сигнала.

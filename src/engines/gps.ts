@@ -15,7 +15,7 @@ interface GPSEngineOptions {
   // Заход 46: «пульс» — вызывается на КАЖДЫЙ валидный сырой фикс (даже если
   // позиция отфильтрована как неподвижная/неточная). Нужен для индикатора
   // качества связи: по нему видно, что GPS жив, хотя position не менялась.
-  onHeartbeat?: (hb: { at: number; accuracy: number; travelHeading: number | null }) => void
+  onHeartbeat?: (hb: { at: number; accuracy: number; travelHeading: number | null; trustedGoodFix: boolean }) => void
   onTravelHeadingReset?: () => void
 }
 
@@ -67,6 +67,7 @@ const TELEGRAM_POLL_MS = 2_000
 // Заход 46: защиты от «GPS не работает».
 const TG_CALL_TIMEOUT_MS = 5_000   // getLocation/init иногда не отвечают вообще
 const GOOD_ACC_M = 100             // выше — фикс считается неточным
+const TRUSTED_HEARTBEAT_ACC_M = 50 // совпадает с порогом gpsQuality для good
 const COARSE_ACC_M = 5_000         // ещё выше — вообще не показываем
 const GOOD_WINDOW_MS = 15_000      // неточные фиксы режем, только если недавно был точный
 const GAP_RESET_MS = 30_000        // после такой паузы фильтры и калман сбрасываются
@@ -270,8 +271,8 @@ export class GPSEngine {
     const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
 
     const now = Date.now()
-    const reportHeartbeat = (travelHeading: number | null) => {
-      this.opts.onHeartbeat({ at: now, accuracy, travelHeading })
+    const reportHeartbeat = (travelHeading: number | null, trustedGoodFix = false) => {
+      this.opts.onHeartbeat({ at: now, accuracy, travelHeading, trustedGoodFix })
     }
     this.lastRawAt = now
     this.staleReported = false
@@ -322,7 +323,7 @@ export class GPSEngine {
       heading,
       speed,
     })
-    reportHeartbeat(travelHeading)
+    reportHeartbeat(travelHeading, accuracy <= TRUSTED_HEARTBEAT_ACC_M)
 
     if (now - this.lastEmitTime < this.opts.minIntervalMs) return
     const dist = haversineMetres(this.lastEmitLat, this.lastEmitLng, this.kalman.lat, this.kalman.lng)
