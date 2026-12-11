@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {
   buildOsmSpeedZoneStageQuery,
   mergeOsmSpeedZones,
+  filterOsmSpeedZonesWithinRadius,
   parseOsmSpeedZoneResponse,
 } from "../src/engines/osmSpeedZoneStages.ts"
 
@@ -72,6 +73,48 @@ t("объединение колец сохраняет зону, если её 
   const merged = mergeOsmSpeedZones([], [longZone])
   assert.equal(merged.length, 1)
   assert.equal(merged[0].id, "osm-zone-long")
+})
+
+t("фильтр сохраняет длинную зону, пересекающую радиус, даже если оба конца снаружи", () => {
+  const crossing = {
+    id: "osm-zone-crossing",
+    authorId: "osm",
+    type: "speed_zone" as const,
+    lat: 52.9,
+    lng: 5.1,
+    description: "OSM",
+    positiveVotes: 0,
+    negativeVotes: 0,
+    expiresAt: "2027-01-01T00:00:00.000Z",
+    createdAt: "2026-12-06T00:00:00.000Z",
+    endLat: 51.3,
+    endLng: 5.1,
+    zoneLimitKmh: 90,
+  }
+  const center = { lat: 52.1, lng: 5.1 }
+  assert.equal(filterOsmSpeedZonesWithinRadius([crossing], center, 50_000).length, 1)
+})
+
+t("фильтр удаляет зоны, полностью оставшиеся позади за пределами радиуса", () => {
+  const stale = {
+    id: "osm-zone-stale",
+    authorId: "osm",
+    type: "speed_zone" as const,
+    lat: 51.2,
+    lng: 5.1,
+    description: "OSM",
+    positiveVotes: 0,
+    negativeVotes: 0,
+    expiresAt: "2027-01-01T00:00:00.000Z",
+    createdAt: "2026-12-06T00:00:00.000Z",
+    endLat: 51.3,
+    endLng: 5.1,
+    zoneLimitKmh: 90,
+  }
+  assert.deepEqual(
+    filterOsmSpeedZonesWithinRadius([stale], { lat: 52.1, lng: 5.1 }, 50_000),
+    [],
+  )
 })
 
 t("объединение колец удаляет дубликаты по ID", () => {
