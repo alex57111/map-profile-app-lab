@@ -4,6 +4,7 @@ import { eventsAhead, type EventAhead } from "../engines/haversine"
 import type { RoadEvent } from "../types/event"
 import type { GPSPosition } from "../types/geo"
 import { Sentry } from "../lib/sentry"
+import { sortEventPriority } from "../lib/eventPriority"
 
 // Адаптивная дистанция по скорости
 function alertDistanceM(speedKmh: number): number {
@@ -76,11 +77,11 @@ export function useEventsAhead(
       )
 
       // ТЗ №2: фильтрация по направлению события
-      const directionFiltered = ahead.filter(({ event }) => {
+      const directionFiltered = sortEventPriority(ahead.filter(({ event }) => {
         if (event.heading === undefined || event.heading === null) return true
         // Событие направленное — проверяем угол
         return angleDiff(event.heading, position.heading) <= HEADING_FILTER_DEG
-      })
+      }))
 
       const now = Date.now()
       const newAlerts: EventAlert[] = []

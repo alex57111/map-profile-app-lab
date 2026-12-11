@@ -82,6 +82,9 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
             {event.updatedAt && (
               <div style={{ fontSize: FONT.xs, color: COLORS.textDisabled, marginTop: 2 }}>{formatUpdatedAt(event.updatedAt)}</div>
             )}
+            <div style={{ fontSize: FONT.xs, color: COLORS.textDisabled, marginTop: 2 }}>
+              Подтверждения других водителей: {event.independentConfirmations ?? 0}/2
+            </div>
           </div>
         </div>
 

@@ -41,6 +41,7 @@ const eventsStore: MockRoadEvent[] = [
 ]
 
 const votesStore = new Map<string, Map<string, VoteValue>>()
+const confirmationsStore = new Map<string, Set<string>>()
 const subscribers: Array<(events: RoadEvent[]) => void> = []
 
 function activeEvents(): RoadEvent[] {
@@ -134,6 +135,17 @@ export const mockEventsAdapter: EventsAdapter = {
     await delay(150)
     const ev = eventsStore.find((e) => e.id === eventId)
     if (!ev) return
+    const stored = localStorage.getItem("mock_user_profile")
+    const userId = stored ? JSON.parse(stored).id : "anon"
+    if (userId !== ev.authorId) {
+      if (!confirmationsStore.has(eventId)) confirmationsStore.set(eventId, new Set())
+      const confirmedBy = confirmationsStore.get(eventId)!
+      if (!confirmedBy.has(userId)) {
+        confirmedBy.add(userId)
+        ev.independentConfirmations = confirmedBy.size
+        ev.lastIndependentConfirmedAt = new Date().toISOString()
+      }
+    }
     const cfg = EVENT_TYPE_CONFIG[ev.type]
     ev.expiresAt = cfg.ttlMins === null ? null : new Date(Date.now() + cfg.ttlMins * 60_000).toISOString()
     ev.updatedAt = new Date().toISOString()

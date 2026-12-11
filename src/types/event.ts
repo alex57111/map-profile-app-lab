@@ -23,6 +23,10 @@ export interface RoadEvent {
   endLat?: number
   endLng?: number
   zoneLimitKmh?: number
+  /** Number of distinct non-author driver confirmations. */
+  independentConfirmations?: number
+  /** Server time of the latest distinct driver confirmation. */
+  lastIndependentConfirmedAt?: string
 }
 
 export interface EventTypeConfig {
