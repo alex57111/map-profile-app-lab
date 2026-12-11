@@ -15,7 +15,7 @@ interface GPSEngineOptions {
   // Заход 46: «пульс» — вызывается на КАЖДЫЙ валидный сырой фикс (даже если
   // позиция отфильтрована как неподвижная/неточная). Нужен для индикатора
   // качества связи: по нему видно, что GPS жив, хотя position не менялась.
-  onHeartbeat?: (hb: { at: number; accuracy: number; travelHeading: number | null }) => void
+  onHeartbeat?: (hb: { at: number; accuracy: number; travelHeading: number | null; trustedGoodFix: boolean }) => void
   onTravelHeadingReset?: () => void
 }
 
@@ -270,8 +270,8 @@ export class GPSEngine {
     const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
 
     const now = Date.now()
-    const reportHeartbeat = (travelHeading: number | null) => {
-      this.opts.onHeartbeat({ at: now, accuracy, travelHeading })
+    const reportHeartbeat = (travelHeading: number | null, trustedGoodFix = false) => {
+      this.opts.onHeartbeat({ at: now, accuracy, travelHeading, trustedGoodFix })
     }
     this.lastRawAt = now
     this.staleReported = false
@@ -322,7 +322,7 @@ export class GPSEngine {
       heading,
       speed,
     })
-    reportHeartbeat(travelHeading)
+    reportHeartbeat(travelHeading, accuracy <= GOOD_ACC_M)
 
     if (now - this.lastEmitTime < this.opts.minIntervalMs) return
     const dist = haversineMetres(this.lastEmitLat, this.lastEmitLng, this.kalman.lat, this.kalman.lng)
