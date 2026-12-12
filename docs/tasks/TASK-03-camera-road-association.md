@@ -54,8 +54,9 @@ Tooltip показывает дорожную привязку только пр
 8. footway/path/cycleway/pedestrian не считаются дорожными кандидатами.
 9. Ошибка Overpass не очищает уже загруженные камеры; кэш и staged-loading остаются раздельными.
 10. Tooltip корректно отображает road name/ref и экранирует HTML.
-11. Существующие GPS, OSM radius stages, average-speed zones, map events и alert behavior не меняются.
-12. Тесты, typecheck и build проходят.
+11. Если metadata уже существующей камеры обновилась после повторной загрузки, marker position/icon/tooltip обновляются без дублирования marker.
+12. Существующие GPS, OSM radius stages, average-speed zones, map events и alert behavior не меняются.
+13. Тесты, typecheck и build проходят.
 
 ## Границы
 
