@@ -2,6 +2,8 @@
 import type { EventsAdapter } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { EVENT_TYPE_CONFIG } from "../../../types/event"
+import { mockAuthAdapter } from "./auth"
+import { evaluateMockVote } from "./votePolicy"
 
 // Блок 6: negativeStreak — внутреннее поле мок-адаптера (аналог
 // road_events.negative_streak в SQL), в публичный RoadEvent-тип не входит.
@@ -41,6 +43,8 @@ const eventsStore: MockRoadEvent[] = [
 ]
 
 const votesStore = new Map<string, Map<string, VoteValue>>()
+// SQL vote_rate_log parity: rolling 10-minute window, shared across all events per user.
+const voteRateLog = new Map<string, number[]>()
 const subscribers: Array<(events: RoadEvent[]) => void> = []
 
 function activeEvents(): RoadEvent[] {
@@ -102,28 +106,40 @@ export const mockEventsAdapter: EventsAdapter = {
     await delay(150)
     const stored = localStorage.getItem("mock_user_profile")
     const userId = stored ? JSON.parse(stored).id : "anon"
+    const isAdmin = await mockAuthAdapter.isAdmin()
 
     if (!votesStore.has(userId)) votesStore.set(userId, new Map())
     const userVotes = votesStore.get(userId)!
-    // Заход 42: тот же голос повторно — игнор; другой голос перезаписывает прежний.
-    if (userVotes.get(eventId) === vote) return
+    const now = Date.now()
+    const decision = evaluateMockVote({
+      isAdmin,
+      vote,
+      previousVote: userVotes.get(eventId),
+      recentVoteTimestamps: voteRateLog.get(userId) ?? [],
+      now,
+    })
 
+    if (decision.recordRateLimit) voteRateLog.set(userId, decision.nextRateTimestamps)
+    if (decision.status === "rate_limited" || decision.status === "duplicate") return
+    if (decision.status === "too_many") {
+      throw new Error("Too many votes, try again later")
+    }
+
+    // SQL upserts the latest vote, but counters are cumulative: changing a vote
+    // does not decrement the previous counter.
     userVotes.set(eventId, vote)
     const ev = eventsStore.find((e) => e.id === eventId)
     if (!ev) return
 
-    // Блок 6: score-based DELETE заменён на streak-based hide (по прямому
-    // указанию Alex — порог 2 подряд голоса "нет" без "да" между ними). Событие больше не удаляется из
-    // eventsStore физически — только скрывается через expiresAt в прошлое
-    // (activeEvents() его отфильтрует), синхронизировано с schema.sql.
     if (vote === "yes") {
       ev.positiveVotes++
       ev.negativeStreak = 0
     } else {
       ev.negativeVotes++
       ev.negativeStreak = (ev.negativeStreak ?? 0) + 1
-      if (ev.negativeStreak >= 2) {
-        ev.expiresAt = new Date(Date.now() - 60_000).toISOString()
+      // Admin "no" hides immediately; regular users need two consecutive "no".
+      if (isAdmin || ev.negativeStreak >= 2) {
+        ev.expiresAt = new Date(now - 60_000).toISOString()
       }
     }
 
