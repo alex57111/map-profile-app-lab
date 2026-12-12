@@ -110,6 +110,7 @@ migrations=(
   supabase/migrations/0015_event_create_idempotency.sql
   supabase/migrations/0016_independent_event_confirmations.sql
   supabase/migrations/0017_event_evidence_provenance.sql
+  supabase/migrations/0018_evidence_privacy_retention.sql
 )
 
 for migration in "${migrations[@]}"; do
@@ -135,6 +136,10 @@ PY
     psql -X -v ON_ERROR_STOP=1 -f "$workdir/0010_tg_sync_cron.sql"
   else
     psql -X -v ON_ERROR_STOP=1 -f "$migration"
+  fi
+  if [[ "$migration" == "supabase/migrations/0017_event_evidence_provenance.sql" ]]; then
+    echo "Seeding orphan actor evidence before privacy migration"
+    psql -X -v ON_ERROR_STOP=1 -f tests/postgres/seed-evidence-privacy.sql
   fi
   if [[ "$migration" == "supabase/migrations/0013_telegram_only_limits.sql" ]]; then
     psql -X -v ON_ERROR_STOP=1 -f tests/postgres/full-history-seed-confirmations.sql
