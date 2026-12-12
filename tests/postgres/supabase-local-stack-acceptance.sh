@@ -21,13 +21,13 @@ project_id = "map-profile-app-lab-localtest"
 
 [api]
 enabled = true
-port = 54321
+port = 55431
 schemas = ["public", "graphql_public"]
 extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
 [db]
-port = 54322
+port = 55432
 major_version = 15
 
 [db.seed]
@@ -62,7 +62,7 @@ supabase --workdir "$workdir" start \
   -x studio,imgproxy,storage-api,mailpit,edge-runtime,logflare,vector,supavisor,postgres-meta
 
 export PGHOST=127.0.0.1
-export PGPORT=54322
+export PGPORT=55432
 export PGUSER=postgres
 export PGPASSWORD=postgres
 export PGDATABASE=postgres
