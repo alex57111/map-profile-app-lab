@@ -20,6 +20,7 @@ git откатывает код, но НЕ базу. Миграции приме
 | 0013 | Только вход через Telegram (`assert_real_user`), валидация и лимит `create_road_event`, журнал `event_confirms` для `confirm_event_relevant`; запрет анонимов в `vote_on_event`, `report_presence` | `rollback/0013_telegram_only_limits_down.sql` |
 | 0015 | Идемпотентное создание событий: `client_request_id` и 9-аргументная RPC; старые клиенты используют 8-аргументную обёртку | Сначала откатить клиент к старому вызову; восстановить тело `create_road_event` из 0013; затем `rollback/0015_event_create_idempotency_down.sql` |
 | 0016 | Подсчёт независимых подтверждений и append-only история `event_confirmation_history`; автор не считается подтверждающим | `rollback/0016_independent_event_confirmations_down.sql` (сначала откатить клиентскую версию, если она использует новые поля) |
+| 0017 | Append-only журнал происхождения водительских и внешних сообщений; дедупликация по source identity + revision | `rollback/0017_event_evidence_provenance_down.sql` (сначала экспортировать `event_evidence`: откат удаляет журнал) |
 
 Edge Function `telegram-auth`: откат — задеплоить прежнюю версию из git или удалить функцию
 в Dashboard; клиент при любой ошибке входит анонимно, так что приложение продолжит работать.
@@ -28,6 +29,10 @@ Edge Function `notify-event` (бот → группа): откат — заде�
 (`format.ts` + `index.ts`) либо удалить функцию в Dashboard; клиент вызывает её «выстрелил и забыл», так что без неё
 приложение работает, просто бот молчит. Отключить бота без удаления функции: удалить секрет `TELEGRAM_BOT_TOKEN` не нужно —
 достаточно откатить клиент (`src/lib/notifyEvent.ts`) на коммит до v2.32 (`6e458b8` и ранее).
+
+## Автоматическая проверка миграций 0015–0017
+
+В Lab есть workflow `.github/workflows/postgres-migrations.yml`: он применяет 0015 → 0016 → 0017 на одноразовом PostgreSQL 16, запускает acceptance assertions, затем проверяет rollback 0017 → 0016 → 0015. Это тестовая минимальная Supabase-совместимая схема, не рабочая БД и не полный запуск миграций 0001–0014. Успешный прогон не является разрешением на применение SQL к Supabase.
 
 ## Стабильная точка
 **ветка `release/v2.38` (коммит `c37a278`)** — проверено Alex на устройствах: вход через Telegram, ЧАТ, присутствие админа, бот в
