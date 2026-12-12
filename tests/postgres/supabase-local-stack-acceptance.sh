@@ -29,7 +29,7 @@ PY
 supabase --workdir "$workdir" init --force
 
 rm -f "$workdir/supabase/config.json" "$workdir/supabase/config.jsonc"
-cat > "$workdir/supabase/config.toml" <<'TOML'
+cat > "$workdir/supabase/config.toml" <<TOML
 project_id = "map-profile-app-lab-localtest"
 
 [api]
