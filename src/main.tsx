@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { initSentry, Sentry } from './lib/sentry'
 import { initTelegramWebApp } from './lib/telegram'
+import { initTestLogCapture } from './lib/testLog'
 
 // Инициализация Sentry — до рендера App, п.3.2 BLOKNOTERROR.md ТЗ
 initSentry()
@@ -11,6 +12,9 @@ initSentry()
 // Telegram безопасный no-op, остальные каналы (Cloudflare Pages, Capacitor)
 // не затрагивает.
 initTelegramWebApp()
+
+// Диагностический сбор действий включён только в staging; production не затрагивается.
+if (import.meta.env.VITE_STAGING === 'true') initTestLogCapture()
 
 // Кэш просмотренных тайлов карты (public/sw.js). Ошибка регистрации не критична.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
