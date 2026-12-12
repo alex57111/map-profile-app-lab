@@ -1,0 +1,31 @@
+name: Supabase local stack acceptance
+
+on:
+  pull_request:
+    paths:
+      - "supabase/schema.sql"
+      - "supabase/migrations/*.sql"
+      - "tests/postgres/**"
+      - ".github/workflows/supabase-local-stack.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-local-stack-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  local-stack-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: 3.6.0
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Run migrations against isolated Supabase local stack
+        run: bash tests/postgres/supabase-local-stack-acceptance.sh
