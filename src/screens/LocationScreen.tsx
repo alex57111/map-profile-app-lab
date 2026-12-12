@@ -70,6 +70,36 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     recordTestLog({ category: 'gps', action: 'gps_status_changed', screen: 'map', details: { gpsStatus: gps.status } })
   }, [gps.status])
 
+  const lastGpsLogRef = useRef<{ lat: number; lng: number; at: number } | null>(null)
+  useEffect(() => {
+    const position = gps.position
+    if (!position) return
+    const previous = lastGpsLogRef.current
+    if (!previous) {
+      lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
+      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received' } })
+      return
+    }
+    const toRad = (value: number) => value * Math.PI / 180
+    const dLat = toRad(position.lat - previous.lat)
+    const dLng = toRad(position.lng - previous.lng)
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(previous.lat)) * Math.cos(toRad(position.lat)) * Math.sin(dLng / 2) ** 2
+    const distanceM = 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    const elapsedMs = position.timestamp - previous.at
+    if (distanceM < 100 && elapsedMs < 30_000) return
+    recordTestLog({
+      category: 'gps',
+      action: 'gps_position_progress',
+      screen: 'map',
+      details: {
+        distanceBand: distanceM < 100 ? 'under_100m' : distanceM < 500 ? '100_500m' : 'over_500m',
+        durationMs: Math.max(0, Math.min(elapsedMs, 120_000)),
+      },
+    })
+    lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
+  }, [gps.position?.lat, gps.position?.lng, gps.position?.timestamp])
+
   // Гейт Да/Нет — только внутри Telegram Mini App (см. AGENT_LOG.md заход 25).
   // Вне Telegram (веб на Cloudflare Pages, Capacitor Android) поведение не
   // меняется: геолокация запускается автоматически, как было раньше.
