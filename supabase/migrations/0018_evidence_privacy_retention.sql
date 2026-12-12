@@ -197,15 +197,9 @@ revoke all on function public.purge_expired_event_evidence_payloads() from publi
 
 do $schedule$
 begin
-  if to_regnamespace('cron') is not null then
-    if exists (select 1 from cron.job where jobname = 'event-evidence-payload-retention') then
-      perform cron.unschedule('event-evidence-payload-retention');
-    end if;
-    perform cron.schedule(
-      'event-evidence-payload-retention',
-      '27 3 * * *',
-      'select public.purge_expired_event_evidence_payloads();'
-    );
+  if to_regclass('cron.job') is not null then
+    execute 'select cron.unschedule(''event-evidence-payload-retention'')';
+    execute 'select cron.schedule(''event-evidence-payload-retention'', ''27 3 * * *'', ''select public.purge_expired_event_evidence_payloads();'')';
   end if;
 end;
 $schedule$;
