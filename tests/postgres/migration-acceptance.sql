@@ -300,6 +300,16 @@ begin
   if v_driver_id is null or v_driver_actor_key is null then
     raise exception 'new driver evidence has no opaque actor key';
   end if;
+
+  if not exists (
+    select 1 from public.event_evidence ee
+    join public.event_evidence_payloads p on p.evidence_id=ee.id
+    where ee.source_name='legacy_backfill'
+      and ee.source_event_id='20000000-0000-0000-0000-000000000001'
+      and p.expires_at = ee.received_at + interval '90 days'
+  ) then
+    raise exception 'legacy payload retention deadline is not 90 days from received_at';
+  end if;
   if not exists (select 1 from public.event_evidence_payloads where evidence_id=v_driver_id) then
     raise exception 'new driver evidence payload was not stored separately';
   end if;
