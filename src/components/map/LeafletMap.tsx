@@ -15,6 +15,7 @@ import type { OsmCamera } from "../../hooks/useOsmCameras"
 import { loadLastFix } from "../../lib/lastFix"
 import { loadPmtilesLayer } from "../../lib/pmtilesLayer"
 import { pinchUpdate, pinchEnd } from "../../lib/zoomPinch"
+import { recordTestLog } from "../../lib/testLog"
 
 import iconUrl from "leaflet/dist/images/marker-icon.png"
 import iconRetinaUrl from "leaflet/dist/images/marker-icon-2x.png"
@@ -194,6 +195,7 @@ export function LeafletMap({
     map.on("click", (e) => onMapClickRef.current(e.latlng.lat, e.latlng.lng))
     map.on("moveend", () => { const c = map.getCenter(); onMapMove?.({ lat: c.lat, lng: c.lng }) })
     map.on("zoomend", () => {
+      recordTestLog({ category: "map", action: "map_zoom_changed", screen: "map", details: { zoom: map.getZoom(), source: autoZoom.isProgrammatic() ? "programmatic" : "user" } })
       onZoomChange?.(map.getZoom())
       // Зум пользователя (щипок) запоминаем (заходы 36, 38): абсолютный — для
       // стартового вида карты, и смещение от автозума по скорости — для
