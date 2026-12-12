@@ -3,6 +3,8 @@ name: PostgreSQL migration acceptance
 on:
   pull_request:
     paths:
+      - "supabase/schema.sql"
+      - "supabase/migrations/*.sql"
       - "supabase/migrations/0015_event_create_idempotency.sql"
       - "supabase/migrations/0016_independent_event_confirmations.sql"
       - "supabase/migrations/0017_event_evidence_provenance.sql"
@@ -77,3 +79,5 @@ jobs:
             IF to_regclass('public.event_confirmation_history') IS NOT NULL THEN RAISE EXCEPTION 'event_confirmation_history remains after rollback'; END IF;
             IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='road_events' AND column_name IN ('client_request_id','independent_confirmations','last_independent_confirmed_at')) THEN RAISE EXCEPTION 'migration columns remain after rollback'; END IF;
           END \$\$;"
+      - name: Apply full historical schema and migrations in isolated database
+        run: bash tests/postgres/full-history-acceptance.sh
