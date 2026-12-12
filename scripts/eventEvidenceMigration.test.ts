@@ -21,6 +21,10 @@ assert.match(migration, /alter table public\.event_evidence enable row level sec
 assert.match(migration, /revoke all on public\.event_evidence from public, anon, authenticated/i)
 assert.match(migration, /create trigger event_evidence_append_only\s+before update or delete on public\.event_evidence/i)
 assert.match(migration, /create trigger road_events_capture_evidence\s+after insert on public\.road_events/i)
+assert.ok(
+  migration.indexOf("create trigger road_events_capture_evidence") < migration.indexOf("do $backfill$"),
+  "driver capture trigger must be active before legacy backfill starts",
+)
 assert.match(migration, /grant execute on function public\.ingest_external_event_evidence[\s\S]*?to service_role/i)
 
 assert.match(rollback, /drop trigger if exists road_events_capture_evidence/i)
