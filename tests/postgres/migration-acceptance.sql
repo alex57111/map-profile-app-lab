@@ -115,7 +115,7 @@ $$;
 
 -- External ingestion is granted to service_role and is idempotent on source identity.
 set role service_role;
-do $$
+do $external$
 declare
   first_id uuid;
   second_id uuid;
@@ -129,11 +129,11 @@ begin
   if first_id is distinct from second_id then raise exception 'duplicate external delivery changed evidence id'; end if;
   if not first_inserted or second_inserted then raise exception 'external duplicate flags are incorrect'; end if;
 end;
-$;
+$external$;
 reset role;
 
 -- Run as the table owner so this assertion reaches the append-only trigger, not GRANT denial.
-do $
+do $appendonly$
 begin
   begin
     update public.event_evidence set description = 'mutated'
@@ -143,6 +143,6 @@ begin
     if sqlerrm not like 'event_evidence is append-only%' then raise; end if;
   end;
 end;
-$;
+$appendonly$;
 
 \echo 'Migration acceptance assertions passed.'
