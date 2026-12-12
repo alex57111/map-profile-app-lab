@@ -128,15 +128,21 @@ begin
   from public.ingest_external_event_evidence('test.feed', 'event-42', 'camera', 51.8, 0.3);
   if first_id is distinct from second_id then raise exception 'duplicate external delivery changed evidence id'; end if;
   if not first_inserted or second_inserted then raise exception 'external duplicate flags are incorrect'; end if;
+end;
+$;
+reset role;
 
+-- Run as the table owner so this assertion reaches the append-only trigger, not GRANT denial.
+do $
+begin
   begin
-    update public.event_evidence set description = 'mutated' where id = first_id;
+    update public.event_evidence set description = 'mutated'
+    where source_name = 'test.feed' and source_event_id = 'event-42';
     raise exception 'expected append-only update to fail';
   exception when others then
     if sqlerrm not like 'event_evidence is append-only%' then raise; end if;
   end;
 end;
-$$;
-reset role;
+$;
 
 \echo 'Migration acceptance assertions passed.'
