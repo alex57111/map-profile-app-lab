@@ -25,24 +25,68 @@ create index if not exists event_confirmation_history_event_time_idx
 alter table public.event_confirmation_history enable row level security;
 revoke all on public.event_confirmation_history from public, anon, authenticated;
 
--- Backfill the current independent-confirmation snapshot. The author is excluded.
-update public.road_events re
-set independent_confirmations = (
-      select count(*)::integer from public.event_confirms ec
-      where ec.event_id = re.id and ec.user_id <> re.author_id
-    ),
-    last_independent_confirmed_at = (
-      select max(ec.confirmed_at) from public.event_confirms ec
-      where ec.event_id = re.id and ec.user_id <> re.author_id
-    );
-
 -- Historical rows can only be reconstructed from the current snapshot; older overwritten
--- confirmation timestamps were not retained by the previous schema.
+-- confirmation timestamps were not retained by the previous schema. Capture the role at
+-- migration time so later profile-role changes cannot rewrite historical trust attribution.
 insert into public.event_confirmation_history (event_id, user_id, observed_at, received_at, is_admin)
 select ec.event_id, ec.user_id, ec.confirmed_at, ec.confirmed_at, coalesce(p.is_admin, false)
 from public.event_confirms ec
 join public.road_events re on re.id = ec.event_id and re.author_id <> ec.user_id
 left join public.profiles p on p.id = ec.user_id;
+
+-- The history is the durable source for independent-driver counts. Count distinct users,
+-- not confirmation rows: one driver may confirm again after the 10-minute cooldown.
+update public.road_events re
+set independent_confirmations = (
+      select count(distinct h.user_id)::integer
+      from public.event_confirmation_history h
+      where h.event_id = re.id
+        and h.user_id <> re.author_id
+        and not h.is_admin
+    ),
+    last_independent_confirmed_at = (
+      select max(h.received_at)
+      from public.event_confirmation_history h
+      where h.event_id = re.id
+        and h.user_id <> re.author_id
+        and not h.is_admin
+    );
+
+-- Account deletion cascades through event_confirmation_history. Keep the
+-- denormalized event counter and latest timestamp consistent with the surviving history.
+create or replace function public.refresh_independent_confirmations_after_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.road_events re
+  set independent_confirmations = (
+        select count(distinct h.user_id)::integer
+        from public.event_confirmation_history h
+        where h.event_id = old.event_id
+          and h.user_id <> re.author_id
+          and not h.is_admin
+      ),
+      last_independent_confirmed_at = (
+        select max(h.received_at)
+        from public.event_confirmation_history h
+        where h.event_id = old.event_id
+          and h.user_id <> re.author_id
+          and not h.is_admin
+      )
+  where re.id = old.event_id;
+
+  return old;
+end;
+$$;
+revoke all on function public.refresh_independent_confirmations_after_delete() from public, anon, authenticated;
+
+drop trigger if exists event_confirmation_history_refresh_count on public.event_confirmation_history;
+create trigger event_confirmation_history_refresh_count
+after delete on public.event_confirmation_history
+for each row execute function public.refresh_independent_confirmations_after_delete();
 
 -- Backward-compatible wrapper for existing one-argument clients.
 create or replace function public.confirm_event_relevant(p_event_id uuid)
@@ -103,20 +147,25 @@ begin
   -- The author may refresh TTL, but is never counted as an independent driver.
   -- An admin retains TTL-refresh ability; a repeat within 10 minutes does not
   -- rewrite trust time or increase the independent count.
-  if v_event.author_id <> auth.uid()
-     and (v_last is null or v_last <= now() - interval '10 minutes') then
-    insert into public.event_confirms (event_id, user_id, confirmed_at)
-    values (p_event_id, auth.uid(), now())
-    on conflict (event_id, user_id) do update set confirmed_at = excluded.confirmed_at;
+  if v_event.author_id <> auth.uid() then
+    -- Admin actions remain auditable and may refresh TTL, but never enter the
+    -- driver snapshot used for independent confirmation counts.
+    if not coalesce(v_is_admin, false) then
+      insert into public.event_confirms (event_id, user_id, confirmed_at)
+      values (p_event_id, auth.uid(), now())
+      on conflict (event_id, user_id) do update set confirmed_at = excluded.confirmed_at;
+    end if;
 
     insert into public.event_confirmation_history (event_id, user_id, observed_at, received_at, is_admin)
     values (p_event_id, auth.uid(), v_observed_at, now(), coalesce(v_is_admin, false));
   end if;
 
-  select count(*)::integer, max(confirmed_at)
+  select count(distinct h.user_id)::integer, max(h.received_at)
     into v_confirm_count, v_last_independent
-  from public.event_confirms
-  where event_id = p_event_id and user_id <> v_event.author_id;
+  from public.event_confirmation_history h
+  where h.event_id = p_event_id
+    and h.user_id <> v_event.author_id
+    and not h.is_admin;
 
   v_type := v_event.type;
   v_ttl_mins := case v_type
