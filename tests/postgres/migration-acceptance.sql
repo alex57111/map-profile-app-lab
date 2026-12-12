@@ -132,6 +132,64 @@ end;
 $external$;
 reset role;
 
+-- A changed source revision is a new immutable observation, not a duplicate.
+set role service_role;
+do $revision$
+declare
+  original_id uuid;
+  revision_id uuid;
+  n integer;
+begin
+  select evidence_id into original_id
+  from public.ingest_external_event_evidence(
+    'test.feed', 'event-42', 'camera', 51.8, 0.3,
+    null, null, '{"revision":1}'::jsonb, 'r2'
+  );
+  select evidence_id into revision_id
+  from public.ingest_external_event_evidence(
+    'test.feed', 'event-42', 'camera', 51.8, 0.3,
+    null, null, '{"revision":2}'::jsonb, 'r2'
+  );
+  if original_id is null or revision_id is null or original_id = revision_id then
+    raise exception 'new source revision did not create a distinct evidence row';
+  end if;
+  select count(*) into n from public.event_evidence
+  where source_name = 'test.feed' and source_event_id = 'event-42';
+  if n <> 2 then raise exception 'expected two source revisions, got %', n; end if;
+end;
+$revision$;
+
+-- Validate external input boundaries and client table privileges.
+do $validation$
+begin
+  begin
+    perform * from public.ingest_external_event_evidence('Bad Source', 'bad-1', 'camera', 51, 0);
+    raise exception 'expected invalid source name to fail';
+  exception when others then
+    if sqlerrm not like 'Invalid source name%' then raise; end if;
+  end;
+  begin
+    perform * from public.ingest_external_event_evidence('test.feed', 'bad-2', 'camera', 91, 0);
+    raise exception 'expected invalid coordinates to fail';
+  exception when others then
+    if sqlerrm not like 'Invalid coordinates%' then raise; end if;
+  end;
+  begin
+    perform * from public.ingest_external_event_evidence(
+      'test.feed', 'bad-3', 'camera', 51, 0, null, null,
+      jsonb_build_object('blob', repeat('x', 33000))
+    );
+    raise exception 'expected oversized payload to fail';
+  exception when others then
+    if sqlerrm not like 'Source payload too large%' then raise; end if;
+  end;
+  if has_table_privilege('anon', 'public.event_evidence', 'SELECT')
+     or has_table_privilege('authenticated', 'public.event_evidence', 'SELECT') then
+    raise exception 'client roles unexpectedly have direct SELECT on event_evidence';
+  end if;
+end;
+$validation$;
+
 -- Run as the table owner so this assertion reaches the append-only trigger, not GRANT denial.
 do $appendonly$
 begin
@@ -139,6 +197,13 @@ begin
     update public.event_evidence set description = 'mutated'
     where source_name = 'test.feed' and source_event_id = 'event-42';
     raise exception 'expected append-only update to fail';
+  exception when others then
+    if sqlerrm not like 'event_evidence is append-only%' then raise; end if;
+  end;
+  begin
+    delete from public.event_evidence
+    where source_name = 'test.feed' and source_event_id = 'event-42';
+    raise exception 'expected append-only delete to fail';
   exception when others then
     if sqlerrm not like 'event_evidence is append-only%' then raise; end if;
   end;
