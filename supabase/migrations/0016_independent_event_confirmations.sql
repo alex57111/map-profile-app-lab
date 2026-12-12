@@ -52,6 +52,42 @@ set independent_confirmations = (
         and not h.is_admin
     );
 
+-- Account deletion cascades through event_confirmation_history. Keep the
+-- denormalized event counter and latest timestamp consistent with the surviving history.
+create or replace function public.refresh_independent_confirmations_after_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  update public.road_events re
+  set independent_confirmations = (
+        select count(distinct h.user_id)::integer
+        from public.event_confirmation_history h
+        where h.event_id = old.event_id
+          and h.user_id <> re.author_id
+          and not h.is_admin
+      ),
+      last_independent_confirmed_at = (
+        select max(h.received_at)
+        from public.event_confirmation_history h
+        where h.event_id = old.event_id
+          and h.user_id <> re.author_id
+          and not h.is_admin
+      )
+  where re.id = old.event_id;
+
+  return old;
+end;
+$;
+revoke all on function public.refresh_independent_confirmations_after_delete() from public, anon, authenticated;
+
+drop trigger if exists event_confirmation_history_refresh_count on public.event_confirmation_history;
+create trigger event_confirmation_history_refresh_count
+after delete on public.event_confirmation_history
+for each row execute function public.refresh_independent_confirmations_after_delete();
+
 -- Backward-compatible wrapper for existing one-argument clients.
 create or replace function public.confirm_event_relevant(p_event_id uuid)
 returns public.road_events
