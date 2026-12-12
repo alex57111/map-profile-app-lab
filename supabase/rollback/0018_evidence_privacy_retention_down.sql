@@ -26,6 +26,9 @@ $unschedule$;
 alter table public.event_evidence add column actor_id uuid;
 alter table public.event_evidence add column raw_payload jsonb not null default '{}'::jsonb;
 
+-- Temporarily lift append-only only for this explicitly acknowledged rollback.
+drop trigger if exists event_evidence_append_only on public.event_evidence;
+
 update public.event_evidence ee
 set actor_id = m.auth_user_id
 from public.event_actor_identity_map m
@@ -138,6 +141,10 @@ revoke all on function public.ingest_external_event_evidence(text, text, text, d
 grant execute on function public.ingest_external_event_evidence(text, text, text, double precision, double precision, text, timestamptz, jsonb, text, uuid) to service_role;
 
 alter table public.event_evidence drop column actor_key;
+create trigger event_evidence_append_only
+before update or delete on public.event_evidence
+for each row execute function public.prevent_event_evidence_mutation();
+
 drop table public.event_evidence_payloads;
 drop table public.event_actor_identity_map;
 
