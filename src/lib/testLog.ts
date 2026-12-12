@@ -83,13 +83,13 @@ export function initTestLogCapture(): () => void {
   const onClick = (event: MouseEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
-    const control = target.closest('button, a, [role="button"], input[type="button"], input[type="submit"]')
+    const control = target.closest('button, a, [role="button"], input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"], select')
     if (!control || control.closest('[data-test-log-ignore]')) return
 
     const explicit = control.getAttribute('data-log-action') ||
       control.getAttribute('aria-label') || control.getAttribute('title')
-    const text = (control.textContent || '').replace(/\\s+/g, ' ').trim()
-    const safeText = text.length <= 48 && !/[\\w.+-]+@[\\w.-]+\\.[a-z]{2,}|\\+?\\d[\\d ()-]{7,}/i.test(text)
+    const text = (control.textContent || '').replace(/\s+/g, ' ').trim()
+    const safeText = text.length <= 48 && !/[\w.+-]+@[\w.-]+\.[a-z]{2,}|\+?\d[\d ()-]{7,}/i.test(text)
       ? text : ''
     recordTestLog({
       category: 'ui',
@@ -148,12 +148,12 @@ export function downloadTestLog(format: 'json' | 'md'): void {
           return `- ${entry.timestamp} [${entry.category}] ${entry.screen ?? ''} ${entry.action}${details}`
         }),
         '',
-      ].join('\\n')
+      ].join('\n')
   const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/markdown' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `test-log-${new Date().toISOString().replace(/[:.]/g, '-') }.${format}`
+  anchor.download = `test-log-${new Date().toISOString().replace(/[:.]/g, '-')}.${format}`
   anchor.click()
   URL.revokeObjectURL(url)
   recordTestLog({ category: 'app', action: 'log_export', details: { target: format } })
