@@ -52,6 +52,17 @@ function eventIcon(event: RoadEvent): L.DivIcon {
   })
 }
 
+function escapeTooltipText(value: string): string {
+  const entities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character)
+}
+
 // Иконка OSM камеры — отличается от пользовательских событий
 function osmCameraIcon(camera: OsmCamera): L.DivIcon {
   const isAvg = camera.type === "average_speed"
@@ -74,6 +85,19 @@ function osmCameraIcon(camera: OsmCamera): L.DivIcon {
     </div>`,
     className: "", iconSize: [32, 32], iconAnchor: [16, 16],
   })
+}
+
+function osmCameraTooltip(camera: OsmCamera): string {
+  return [
+    camera.type === "average_speed" ? "📏 Средняя скорость" : "📷 Камера скорости",
+    camera.maxspeed ? `Лимит: ${camera.maxspeed} км/ч` : "",
+    camera.direction !== undefined ? `Направление: ${Math.round(camera.direction)}°` : "",
+    camera.name ? escapeTooltipText(camera.name) : "",
+    camera.roadMatch
+      ? `Дорога: ${escapeTooltipText(camera.roadMatch.ref ?? camera.roadMatch.name ?? camera.roadMatch.highway)} · ${Math.round(camera.roadMatch.distanceM)} м`
+      : "",
+    "<small style='color:#888'>из OpenStreetMap</small>",
+  ].filter(Boolean).join("<br>")
 }
 
 function destIcon(): L.DivIcon {
@@ -408,21 +432,19 @@ export function LeafletMap({
 
     // Добавляем новые
     for (const camera of osmCameras) {
-      if (osmMarkersRef.current.has(camera.id)) continue
+      const tooltipLines = osmCameraTooltip(camera)
+      const existing = osmMarkersRef.current.get(camera.id)
+      if (existing) {
+        existing.setLatLng([camera.lat, camera.lng])
+        existing.setIcon(osmCameraIcon(camera))
+        existing.setTooltipContent(tooltipLines)
+        continue
+      }
+
       const marker = L.marker([camera.lat, camera.lng], {
         icon: osmCameraIcon(camera),
         zIndexOffset: 200,
       })
-
-      // Тултип с информацией
-      const tooltipLines = [
-        camera.type === "average_speed" ? "📏 Средняя скорость" : "📷 Камера скорости",
-        camera.maxspeed ? `Лимит: ${camera.maxspeed} км/ч` : "",
-        camera.direction !== undefined ? `Направление: ${Math.round(camera.direction)}°` : "",
-        camera.name ? camera.name : "",
-        "<small style='color:#888'>из OpenStreetMap</small>",
-      ].filter(Boolean).join("<br>")
-
       marker.bindTooltip(tooltipLines, {
         permanent: false, direction: "top", offset: [0, -18],
         className: "leaflet-tooltip-dark",

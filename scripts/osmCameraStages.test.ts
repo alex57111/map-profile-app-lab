@@ -25,7 +25,7 @@ t("следующий этап запрашивает только внешне�
   const query = buildOsmCameraStageQuery(52.1, 5.1, 5, 1)
   assert.match(query, /around:5000,52\.1,5\.1/)
   assert.match(query, /around:1000,52\.1,5\.1/)
-  assert.match(query, /\(\.outer; - \.inner;\);/)
+  assert.match(query, /\.outer; - \.inner;\)->\.cameras;/)
 })
 
 t("запрос включает все три существующих типа OSM-камер", () => {
@@ -43,6 +43,19 @@ t("некорректный центр и радиусы отклоняются 
 
 t("порог повторной загрузки не реагирует на каждый GPS-такт", () => {
   assert.equal(OSM_CAMERA_RELOAD_DISTANCE_M, 5_000)
+})
+
+t("запрос камеры загружает только дорожные сегменты рядом с найденными камерами", () => {
+  const first = buildOsmCameraStageQuery(52.1, 5.1, 1)
+  assert.match(first, /->\.cameras;/)
+  assert.match(first, /way\(around\.cameras:25\)/)
+  assert.match(first, /highway/)
+  assert.match(first, /\.cameras; \.roads;/)
+  assert.match(first, /out body geom;/)
+
+  const outer = buildOsmCameraStageQuery(52.1, 5.1, 5, 1)
+  assert.match(outer, /\.outer; - \.inner;\)->\.cameras;/)
+  assert.match(outer, /way\(around\.cameras:25\)/)
 })
 
 t("корректный пустой ответ является успешным результатом", () => {
