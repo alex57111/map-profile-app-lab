@@ -1,8 +1,12 @@
 name: pages-staging
 
-# Ручная публикация только из выбранной Lab-ветки.
-# Не запускается при push/merge в main и не подключается к Supabase.
+# Автоматическая публикация только Lab main после успешного CI.
+# Ручной запуск оставлен для восстановления/повторной публикации.
+# Всегда собирается в Mock-режиме; production/Supabase не используются.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch: {}
 
 permissions:
