@@ -45,6 +45,19 @@ t("порог повторной загрузки не реагирует на �
   assert.equal(OSM_CAMERA_RELOAD_DISTANCE_M, 5_000)
 })
 
+t("запрос камеры загружает только дорожные сегменты рядом с найденными камерами", () => {
+  const first = buildOsmCameraStageQuery(52.1, 5.1, 1)
+  assert.match(first, /->\.cameras;/)
+  assert.match(first, /way\(around\.cameras:25\)/)
+  assert.match(first, /highway/)
+  assert.match(first, /\.cameras; \.roads;/)
+  assert.match(first, /out body geom;/)
+
+  const outer = buildOsmCameraStageQuery(52.1, 5.1, 5, 1)
+  assert.match(outer, /\.outer; - \.inner;\)->\.cameras;/)
+  assert.match(outer, /way\(around\.cameras:25\)/)
+})
+
 t("корректный пустой ответ является успешным результатом", () => {
   assert.deepEqual(parseOsmCameraResponse({ elements: [] }), [])
 })
