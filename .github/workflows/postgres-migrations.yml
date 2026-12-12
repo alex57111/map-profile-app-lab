@@ -57,6 +57,8 @@ jobs:
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -f "$migration"
           done
+      - name: Run concurrent idempotency and ingestion assertions
+        run: bash tests/postgres/concurrency-acceptance.sh
       - name: Run database acceptance assertions
         run: psql -v ON_ERROR_STOP=1 -f tests/postgres/migration-acceptance.sql
       - name: Roll back migrations in reverse order
