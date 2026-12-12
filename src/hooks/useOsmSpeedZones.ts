@@ -13,7 +13,7 @@ import {
 } from "../engines/osmSpeedZoneStages"
 import type { OsmStageLoadStatus } from "../types/osm"
 import { Sentry } from "../lib/sentry"
-import { fetchOsmElements } from "../lib/osmFetch"
+import { fetchOsmElements, getOsmRetryDelay, OsmRequestTimeoutError } from "../lib/osmFetch"
 
 const cache = new Map<string, { zones: RoadEvent[]; ts: number }>()
 const CACHE_TTL_MS = 10 * 60_000
@@ -60,11 +60,18 @@ async function fetchZoneStage(
   const requestController = new AbortController()
   const abortRequest = () => requestController.abort()
   signal.addEventListener("abort", abortRequest, { once: true })
-  const timeoutId = setTimeout(() => requestController.abort(), REQUEST_TIMEOUT_MS)
+  let timedOut = false
+  const timeoutId = setTimeout(() => {
+    timedOut = true
+    requestController.abort()
+  }, REQUEST_TIMEOUT_MS)
 
   try {
     const elements = await fetchOsmElements<unknown>(url, requestController.signal)
     return parseOsmSpeedZoneResponse({ elements })
+  } catch (error) {
+    if (timedOut) throw new OsmRequestTimeoutError(REQUEST_TIMEOUT_MS)
+    throw error
   } finally {
     clearTimeout(timeoutId)
     signal.removeEventListener("abort", abortRequest)
@@ -158,14 +165,15 @@ export function useOsmSpeedZones(
             })
             // One delayed retry avoids leaving a failed stage permanently stuck,
             // while preventing repeated requests against an unavailable Overpass.
-            if (!retryScheduledRef.current) {
+            const retryDelayMs = getOsmRetryDelay(error, RETRY_DELAY_MS)
+            if (retryDelayMs !== null && !retryScheduledRef.current) {
               retryScheduledRef.current = true
               retryTimerRef.current = setTimeout(() => {
                 retryTimerRef.current = null
                 if (activeRequestRef.current === request) {
                   setRetryToken((current) => current + 1)
                 }
-              }, RETRY_DELAY_MS)
+              }, retryDelayMs)
             }
             return
           }
