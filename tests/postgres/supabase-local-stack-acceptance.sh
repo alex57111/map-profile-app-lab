@@ -123,7 +123,7 @@ import re
 import sys
 
 source = pathlib.Path(sys.argv[1]).read_text()
-pattern = r"select cron\\.schedule\\('notify-event-sync', '30 seconds', \\$job\\$.*?\\$job\\$\\);"
+pattern = r"select cron\.schedule\('notify-event-sync', '30 seconds', \$job\$.*?\$job\$\);"
 replacement = "select cron.schedule('notify-event-sync', '30 seconds', 'select 1;');"
 updated, count = re.subn(pattern, replacement, source, count=1, flags=re.DOTALL)
 if count != 1:
