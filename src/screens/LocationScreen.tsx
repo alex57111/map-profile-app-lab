@@ -43,6 +43,7 @@ import type { RoadEvent, EventType } from "../types/event"
 import type { Coords } from "../types/geo"
 import type { AuthState } from "../types/user"
 import { Sentry } from "../lib/sentry"
+import { recordTestLog } from "../lib/testLog"
 import { isInsideTelegram, getTelegramWebApp, checkHomeScreenStatus, addToHomeScreen } from "../lib/telegram"
 
 const DEFAULT_CENTER: Coords = { lat: 55.7558, lng: 37.6176 }
@@ -64,6 +65,10 @@ interface LocationScreenProps {
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
   const mapRef = useRef<L.Map | null>(null)
+
+  useEffect(() => {
+    recordTestLog({ category: 'gps', action: 'gps_status_changed', screen: 'map', details: { gpsStatus: gps.status } })
+  }, [gps.status])
 
   // Гейт Да/Нет — только внутри Telegram Mini App (см. AGENT_LOG.md заход 25).
   // Вне Telegram (веб на Cloudflare Pages, Capacitor Android) поведение не
@@ -258,6 +263,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
+    recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
       const snapped = await snapToRoad(coords)
@@ -274,14 +280,18 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       // useMapEvents.createEvent уже отправляет ошибку в Sentry и ре-бросает её —
       // здесь просто не даём sheet закрыться, чтобы пользователь видел, что
       // создание не удалось, и мог повторить попытку.
+      recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'error' } })
       return
     }
+    recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
   }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no") => {
+    recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
     try {
       await voteOnEvent(eventId, vote)
+      recordTestLog({ category: "business", action: "event_vote_succeeded", screen: "map", details: { target: vote, result: "success" } })
       // Раньше здесь вручную инкрементился счётчик в selectedEvent — больше
       // не нужно: selectedEvent теперь деривация от combinedEvents, и как
       // только useMapEvents перефетчит events по postgres_changes, актуальный
@@ -289,6 +299,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     } catch (e) {
       // useMapEvents.voteOnEvent уже отправляет ошибку в Sentry — здесь только
       // не даём необработанному rejection всплыть выше молча.
+      recordTestLog({ category: 'business', action: 'event_vote_failed', screen: 'map', details: { target: vote, result: 'error' } })
       Sentry.captureException(e, { tags: { op: 'handleVote' }, extra: { eventId, vote } })
     }
   }, [voteOnEvent])
