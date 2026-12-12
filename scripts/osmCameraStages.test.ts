@@ -25,7 +25,7 @@ t("следующий этап запрашивает только внешне�
   const query = buildOsmCameraStageQuery(52.1, 5.1, 5, 1)
   assert.match(query, /around:5000,52\.1,5\.1/)
   assert.match(query, /around:1000,52\.1,5\.1/)
-  assert.match(query, /\(\.outer; - \.inner;\);/)
+  assert.match(query, /\.outer; - \.inner;\)->\.cameras;/)
 })
 
 t("запрос включает все три существующих типа OSM-камер", () => {
