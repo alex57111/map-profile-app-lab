@@ -131,11 +131,24 @@ function roadIdentity(road: OsmRoadWay): string {
 
 function sameContinuousRoad(a: OsmRoadWay, b: OsmRoadWay): boolean {
   if (roadIdentity(a) !== roadIdentity(b)) return false
-  const aEnds = [a.geometry[0], a.geometry[a.geometry.length - 1]]
-  const bEnds = [b.geometry[0], b.geometry[b.geometry.length - 1]]
-  return aEnds.some((aEnd) => bEnds.some((bEnd) =>
-    haversineMetres(aEnd.lat, aEnd.lng, bEnd.lat, bEnd.lng) <= 3
-  ))
+  const aEnds = [
+    { point: a.geometry[0], adjacent: a.geometry[1] },
+    { point: a.geometry[a.geometry.length - 1], adjacent: a.geometry[a.geometry.length - 2] },
+  ]
+  const bEnds = [
+    { point: b.geometry[0], adjacent: b.geometry[1] },
+    { point: b.geometry[b.geometry.length - 1], adjacent: b.geometry[b.geometry.length - 2] },
+  ]
+  return aEnds.some((aEnd) => bEnds.some((bEnd) => {
+    if (haversineMetres(aEnd.point.lat, aEnd.point.lng, bEnd.point.lat, bEnd.point.lng) > 3) return false
+    const aBearing = bearingDeg(aEnd.point.lat, aEnd.point.lng, aEnd.adjacent.lat, aEnd.adjacent.lng)
+    const bBearing = bearingDeg(bEnd.point.lat, bEnd.point.lng, bEnd.adjacent.lat, bEnd.adjacent.lng)
+    const lineDifference = Math.min(
+      angularDifference(aBearing, bBearing),
+      angularDifference(aBearing, (bBearing + 180) % 360),
+    )
+    return lineDifference <= 30
+  }))
 }
 
 interface Candidate {
@@ -210,9 +223,8 @@ export function matchOsmCameraToRoad(
     // Direction can resolve a close tie only when OSM explicitly marks a
     // one-way direction. Do not infer traffic flow from way node order alone.
     if (typeof camera.direction !== "number" || !Number.isFinite(camera.direction)) return null
-    const ranked = candidates
-      .filter((candidate) => candidate.oneWayBearingDeg !== undefined)
-      .map((candidate) => ({
+    if (candidates.some((candidate) => candidate.oneWayBearingDeg === undefined)) return null
+    const ranked = candidates.map((candidate) => ({
         candidate,
         delta: angularDifference(camera.direction as number, candidate.oneWayBearingDeg as number),
       }))
