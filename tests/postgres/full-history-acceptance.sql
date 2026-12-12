@@ -1,0 +1,59 @@
+\set ON_ERROR_STOP on
+
+do $history$
+declare
+  v_count integer;
+  v_event public.road_events;
+  v_evidence integer;
+begin
+  if to_regclass('public.event_evidence') is null
+     or to_regclass('public.event_confirmation_history') is null
+     or to_regclass('public.event_tg_posts') is null
+     or to_regclass('public.user_presence') is null then
+    raise exception 'Expected baseline and migration tables are missing';
+  end if;
+
+  select count(*) into v_count
+  from public.event_evidence
+  where road_event_id = '20000000-0000-0000-0000-000000000101'
+    and source_kind = 'legacy';
+  if v_count <> 1 then
+    raise exception 'Expected one legacy evidence row after full-history backfill; got %', v_count;
+  end if;
+
+  select independent_confirmations into v_count
+  from public.road_events
+  where id = '20000000-0000-0000-0000-000000000101';
+  if v_count <> 1 then
+    raise exception 'Expected one independent non-admin confirmation; got %', v_count;
+  end if;
+
+  select count(*) into v_count
+  from public.event_confirmation_history
+  where event_id = '20000000-0000-0000-0000-000000000101';
+  if v_count <> 2 then
+    raise exception 'Expected both driver/admin confirmation records retained in history; got %', v_count;
+  end if;
+
+  if not exists (select 1 from cron.job where jobname = 'notify-event-sync')
+     or not exists (select 1 from cron.job where jobname = 'cron-run-details-cleanup')
+     or not exists (select 1 from cron.job where jobname = 'data-retention') then
+    raise exception 'Expected cron job definitions were not registered';
+  end if;
+
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000102', false);
+  perform set_config('request.jwt.claims', '{"is_anonymous":false}', false);
+  v_event := public.create_road_event(
+    'police', 51.5, 0.1, 'full-history driver report', null, null, null, null,
+    '30000000-0000-0000-0000-000000000101'
+  );
+  select count(*) into v_evidence
+  from public.event_evidence
+  where road_event_id = v_event.id and source_kind = 'driver';
+  if v_evidence <> 1 then
+    raise exception 'New event did not produce exactly one driver evidence row';
+  end if;
+end;
+$history$;
+
+\echo 'Full schema + migrations 0001-0017 compatibility assertions passed.'
