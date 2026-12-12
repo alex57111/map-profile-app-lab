@@ -29,8 +29,9 @@ PY
 supabase --workdir "$workdir" init --force
 
 rm -f "$workdir/supabase/config.json" "$workdir/supabase/config.jsonc"
+project_id="map-profile-app-lab-localtest-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 cat > "$workdir/supabase/config.toml" <<TOML
-project_id = "map-profile-app-lab-localtest"
+project_id = "${project_id}"
 
 [api]
 enabled = true
@@ -93,7 +94,7 @@ launch_jobs="$(psql -XAtq -v ON_ERROR_STOP=1 -c "show cron.launch_active_jobs")"
 if [[ "$launch_jobs" != "off" ]]; then
   context="$(psql -XAtq -v ON_ERROR_STOP=1 -c "select context from pg_settings where name = 'cron.launch_active_jobs'")"
   if [[ "$context" == "postmaster" ]]; then
-    db_container="$(docker ps --format '{{.Names}}' | grep 'supabase_db_' | head -n 1 || true)"
+    db_container="$(docker ps --format '{{.Names}}' | grep "supabase_db_${project_id}" | head -n 1 || true)"
     if [[ -z "$db_container" ]]; then
       echo "Could not identify isolated Supabase DB container; refusing to apply cron migrations" >&2
       exit 1
