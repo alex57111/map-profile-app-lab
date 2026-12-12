@@ -4,13 +4,13 @@ set -euo pipefail
 database="full_history_test"
 tmp_dir="$(mktemp -d)"
 cleanup() {
-  dropdb --if-exists "$database" >/dev/null 2>&1 || true
+  dropdb --if-exists --maintenance-db=postgres "$database" >/dev/null 2>&1 || true
   rm -rf "$tmp_dir"
 }
 trap cleanup EXIT
 
-dropdb --if-exists "$database"
-createdb "$database"
+dropdb --if-exists --maintenance-db=postgres "$database"
+createdb --maintenance-db=postgres "$database"
 export PGDATABASE="$database"
 
 echo "Preparing isolated PostgreSQL compatibility environment"
