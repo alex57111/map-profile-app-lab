@@ -140,11 +140,9 @@ declare
   revision_id uuid;
   n integer;
 begin
-  select evidence_id into original_id
-  from public.ingest_external_event_evidence(
-    'test.feed', 'event-42', 'camera', 51.8, 0.3,
-    null, null, '{"revision":1}'::jsonb, 'r2'
-  );
+  select id into original_id from public.event_evidence
+  where source_name = 'test.feed' and source_event_id = 'event-42'
+    and source_revision = 'initial';
   select evidence_id into revision_id
   from public.ingest_external_event_evidence(
     'test.feed', 'event-42', 'camera', 51.8, 0.3,
@@ -158,6 +156,7 @@ begin
   if n <> 2 then raise exception 'expected two source revisions, got %', n; end if;
 end;
 $revision$;
+reset role;
 
 -- Validate external input boundaries and client table privileges.
 do $validation$
