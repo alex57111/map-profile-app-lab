@@ -111,7 +111,7 @@ assert.equal(matchOsmCameraToRoad({ ...camera, direction: 90 }, [eastbound, ambi
 
 assert.equal(isDrivableOsmHighway("primary"), true)
 assert.equal(isDrivableOsmHighway("footway"), false)
-assert.equal(parseOsmRoadWays([
+assert.deepEqual(parseOsmRoadWays([
   { type: "way", id: 1, tags: { highway: "footway" }, geometry: [{ lat: 52, lon: 5 }, { lat: 52, lon: 5.001 }] },
   { type: "way", id: 2, tags: { highway: "primary", name: "A1" }, geometry: [{ lat: 52, lon: 5 }, { lat: 52, lon: 5.001 }] },
 ]).map((item) => item.id), ["2"])
