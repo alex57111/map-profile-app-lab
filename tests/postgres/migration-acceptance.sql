@@ -133,7 +133,6 @@ $external$;
 reset role;
 
 -- A changed source revision is a new immutable observation, not a duplicate.
-set role service_role;
 do $revision$
 declare
   original_id uuid;
