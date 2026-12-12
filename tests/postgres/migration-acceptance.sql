@@ -240,4 +240,119 @@ begin
 end;
 $appendonly$;
 
+-- 0018: actor pseudonymization, split payload retention, and dedup after expiry.
+do $privacy$
+declare
+  v_driver_id uuid;
+  v_driver_actor_key uuid;
+  v_external_id uuid;
+  v_retry_id uuid;
+  v_inserted boolean;
+  v_count integer;
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema='public' and table_name='event_evidence'
+      and column_name in ('actor_id', 'raw_payload')
+  ) then
+    raise exception 'raw actor UUID or payload column remains in evidence ledger';
+  end if;
+
+  select actor_key into v_driver_actor_key
+  from public.event_evidence
+  where source_name='legacy_backfill'
+    and source_event_id='20000000-0000-0000-0000-000000000001';
+  if v_driver_actor_key is null then
+    raise exception 'active legacy actor was not pseudonymized';
+  end if;
+  if not exists (
+    select 1 from public.event_actor_identity_map
+    where auth_user_id='00000000-0000-0000-0000-000000000001'
+      and actor_key=v_driver_actor_key
+  ) then
+    raise exception 'actor mapping does not resolve active legacy actor';
+  end if;
+
+  if not exists (
+    select 1 from public.event_evidence
+    where source_name='legacy_orphan_test'
+      and source_event_id='orphan-actor' and actor_key is null
+  ) then
+    raise exception 'orphan actor UUID was not discarded';
+  end if;
+
+  select id, actor_key into v_driver_id, v_driver_actor_key
+  from public.event_evidence
+  where source_name='driver_report'
+    and source_event_id=(select id::text from public.road_events
+      where client_request_id='10000000-0000-0000-0000-000000000002');
+  if v_driver_id is null or v_driver_actor_key is null then
+    raise exception 'new driver evidence has no opaque actor key';
+  end if;
+  if not exists (select 1 from public.event_evidence_payloads where evidence_id=v_driver_id) then
+    raise exception 'new driver evidence payload was not stored separately';
+  end if;
+
+  select id into v_external_id from public.event_evidence
+  where source_name='test.feed' and source_event_id='event-42' and source_revision='initial';
+  if v_external_id is null or not exists (
+    select 1 from public.event_evidence_payloads where evidence_id=v_external_id
+  ) then
+    raise exception 'external payload was not stored in the child table';
+  end if;
+
+  update public.event_evidence_payloads
+  set expires_at=now() - interval '1 second'
+  where evidence_id=v_external_id;
+  perform public.purge_expired_event_evidence_payloads();
+
+  if exists (select 1 from public.event_evidence_payloads where evidence_id=v_external_id) then
+    raise exception 'expired payload was not deleted';
+  end if;
+  if not exists (select 1 from public.event_evidence where id=v_external_id) then
+    raise exception 'payload expiry deleted the evidence identity row';
+  end if;
+
+  set role service_role;
+  select evidence_id, inserted into v_retry_id, v_inserted
+  from public.ingest_external_event_evidence('test.feed','event-42','camera',51.8,0.3);
+  reset role;
+  if v_retry_id is distinct from v_external_id or v_inserted then
+    raise exception 'redelivery after payload expiry did not preserve original identity';
+  end if;
+  if exists (select 1 from public.event_evidence_payloads where evidence_id=v_external_id) then
+    raise exception 'redelivery unexpectedly recreated an expired payload';
+  end if;
+
+  if has_table_privilege('anon','public.event_actor_identity_map','SELECT')
+     or has_table_privilege('authenticated','public.event_actor_identity_map','SELECT')
+     or has_table_privilege('service_role','public.event_actor_identity_map','SELECT')
+     or has_table_privilege('anon','public.event_evidence_payloads','SELECT')
+     or has_table_privilege('authenticated','public.event_evidence_payloads','SELECT')
+     or has_table_privilege('service_role','public.event_evidence_payloads','SELECT')
+     or has_function_privilege('anon','public.purge_expired_event_evidence_payloads()','EXECUTE')
+     or has_function_privilege('authenticated','public.purge_expired_event_evidence_payloads()','EXECUTE')
+     or has_function_privilege('service_role','public.purge_expired_event_evidence_payloads()','EXECUTE') then
+    raise exception 'client/service roles unexpectedly have direct privacy-table or purge access';
+  end if;
+
+  begin
+    insert into public.event_evidence_payloads (evidence_id, raw_payload, expires_at)
+    values (gen_random_uuid(), jsonb_build_object('blob', repeat('x', 33000)), now()+interval '1 day');
+    raise exception 'expected payload table size constraint to fail';
+  exception when check_violation then
+    null;
+  end;
+
+  -- Account deletion erases the mapping but preserves the opaque actor key and evidence.
+  delete from auth.users where id='00000000-0000-0000-0000-000000000001';
+  if exists (select 1 from public.event_actor_identity_map where auth_user_id='00000000-0000-0000-0000-000000000001') then
+    raise exception 'account deletion did not remove actor mapping';
+  end if;
+  if not exists (select 1 from public.event_evidence where id=v_driver_id and actor_key=v_driver_actor_key) then
+    raise exception 'account deletion removed evidence or its opaque actor key';
+  end if;
+end;
+$privacy$;
+
 \echo 'Migration acceptance assertions passed.'
