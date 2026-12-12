@@ -1,8 +1,11 @@
 name: pages-staging
 
-# Ручная публикация только из выбранной Lab-ветки.
-# Не запускается при push/merge в main и не подключается к Supabase.
+# Автопубликация только из выделенной staging-ветки Lab.
+# main и остальные ветки не запускают публикацию.
 on:
+  push:
+    branches:
+      - staging/mobile-preview-safe
   workflow_dispatch: {}
 
 permissions:
