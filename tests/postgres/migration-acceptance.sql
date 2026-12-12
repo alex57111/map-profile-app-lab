@@ -281,6 +281,17 @@ begin
     raise exception 'orphan actor UUID was not discarded';
   end if;
 
+  if not exists (
+    select 1 from public.event_evidence ee
+    join public.event_evidence_payloads p on p.evidence_id=ee.id
+    where ee.source_name='legacy_large_payload_test'
+      and ee.source_event_id='large-payload'
+      and p.raw_payload->>'redacted'='true'
+      and p.raw_payload->>'reason'='legacy_payload_exceeded_32KiB'
+  ) then
+    raise exception 'oversized legacy payload was not replaced by a redaction marker';
+  end if;
+
   select id, actor_key into v_driver_id, v_driver_actor_key
   from public.event_evidence
   where source_name='driver_report'
