@@ -59,7 +59,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   update public.road_events re
   set independent_confirmations = (
@@ -80,7 +80,7 @@ begin
 
   return old;
 end;
-$;
+$$;
 revoke all on function public.refresh_independent_confirmations_after_delete() from public, anon, authenticated;
 
 drop trigger if exists event_confirmation_history_refresh_count on public.event_confirmation_history;
