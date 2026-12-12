@@ -48,6 +48,8 @@ $$;
 
 grant execute on function public.confirm_event_relevant(uuid) to authenticated;
 drop function if exists public.confirm_event_relevant(uuid, timestamptz);
+drop trigger if exists event_confirmation_history_refresh_count on public.event_confirmation_history;
+drop function if exists public.refresh_independent_confirmations_after_delete();
 
 drop table if exists public.event_confirmation_history;
 alter table public.road_events drop constraint if exists road_events_independent_confirmations_nonnegative;
