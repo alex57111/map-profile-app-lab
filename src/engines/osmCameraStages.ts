@@ -1,3 +1,5 @@
+import { matchOsmCameraToRoad, parseOsmRoadWays, type OsmRoadMatch } from "./osmCameraRoadMatch"
+
 export interface OsmCamera {
   id: string
   lat: number
@@ -6,6 +8,7 @@ export interface OsmCamera {
   maxspeed?: number
   direction?: number
   name?: string
+  roadMatch?: OsmRoadMatch
 }
 
 export const OSM_GEO_FETCH_STAGES_KM = [1, 5, 9, 19, 29, 39, 49, 50] as const
@@ -16,6 +19,7 @@ export const OSM_GEO_MAX_RADIUS_M = 50_000
 export const OSM_CAMERA_FETCH_STAGES_KM = OSM_GEO_FETCH_STAGES_KM
 export const OSM_CAMERA_RELOAD_DISTANCE_M = OSM_GEO_RELOAD_DISTANCE_M
 export const OSM_CAMERA_MAX_RADIUS_M = OSM_GEO_MAX_RADIUS_M
+export const OSM_CAMERA_ROAD_MATCH_RADIUS_M = 25
 
 const CAMERA_SELECTORS = [
   'node["highway"="speed_camera"]',
@@ -54,12 +58,13 @@ export function buildOsmCameraStageQuery(
 
   const outerM = outerRadiusKm * 1_000
   const outer = selectorsAtRadius(outerM, lat, lng)
+  const roads = `way(around.cameras:${OSM_CAMERA_ROAD_MATCH_RADIUS_M})[\"highway\"~\"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service|road)$\"]->.roads;`
   if (innerRadiusKm === 0) {
-    return `[out:json][timeout:15];\n(\n${outer}\n);\nout body;`
+    return `[out:json][timeout:15];\n(\n${outer}\n)->.cameras;\n${roads}\n(.cameras; .roads;);\nout body geom;`
   }
 
   const inner = selectorsAtRadius(innerRadiusKm * 1_000, lat, lng)
-  return `[out:json][timeout:15];\n(\n${outer}\n)->.outer;\n(\n${inner}\n)->.inner;\n(.outer; - .inner;);\nout body;`
+  return `[out:json][timeout:15];\n(\n${outer}\n)->.outer;\n(\n${inner}\n)->.inner;\n(.outer; - .inner;)->.cameras;\n${roads}\n(.cameras; .roads;);\nout body geom;`
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -80,6 +85,7 @@ export function parseOsmCameraResponse(value: unknown): OsmCamera[] {
     throw new Error("Invalid Overpass response: expected an elements array")
   }
 
+  const roads = parseOsmRoadWays(response.elements)
   const cameras: OsmCamera[] = []
   for (const rawElement of response.elements) {
     const element = asRecord(rawElement)
@@ -114,6 +120,8 @@ export function parseOsmCameraResponse(value: unknown): OsmCamera[] {
     if (Number.isFinite(directionValue)) camera.direction = directionValue
     const name = tags["name"] ?? tags["ref"]
     if (typeof name === "string") camera.name = name
+    const roadMatch = matchOsmCameraToRoad(camera, roads)
+    if (roadMatch) camera.roadMatch = roadMatch
     cameras.push(camera)
   }
   return cameras
