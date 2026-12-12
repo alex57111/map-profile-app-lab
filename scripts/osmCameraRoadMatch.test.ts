@@ -48,7 +48,7 @@ const parallelNear = road({
     { lat: 52.00005, lng: 4.999 },
     { lat: 52.00005, lng: 5.001 },
   ],
-  ref: "N2",
+  ref: "N1",
 })
 assert.equal(matchOsmCameraToRoad(camera, [road(), parallelNear]), null)
 
@@ -62,14 +62,21 @@ const clearlyNearest = road({
 })
 assert.equal(matchOsmCameraToRoad(camera, [road(), clearlyNearest])?.wayId, "100")
 
-const connectedPart = road({
+const connectedA = road({
   id: "105",
   geometry: [
-    { lat: 52, lng: 5.001 },
-    { lat: 52, lng: 5.002 },
+    { lat: 52, lng: 4.999 },
+    { lat: 52, lng: 5 },
   ],
 })
-assert.equal(matchOsmCameraToRoad(camera, [road(), connectedPart])?.wayId, "100")
+const connectedB = road({
+  id: "108",
+  geometry: [
+    { lat: 52, lng: 5 },
+    { lat: 52, lng: 5.001 },
+  ],
+})
+assert.equal(matchOsmCameraToRoad(camera, [connectedA, connectedB])?.wayId, "105")
 
 const eastbound = road({
   id: "106",
