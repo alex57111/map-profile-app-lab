@@ -56,29 +56,6 @@ for each row execute function public.prevent_event_evidence_mutation();
 
 -- Backfill only what the current road_events row can prove.
 -- Historical source identity is explicitly marked as legacy, not guessed.
-do $backfill$
-begin
-  lock table public.road_events in share row exclusive mode;
-  insert into public.event_evidence (
-    road_event_id, source_kind, source_name, source_event_id, source_revision, actor_id, action,
-    event_type, lat, lng, description, observed_at, received_at, raw_payload
-  )
-  select
-    re.id, 'legacy', 'legacy_backfill', re.id::text, 'initial', re.author_id, 'reported',
-    re.type, re.lat, re.lng, re.description, re.created_at, re.created_at,
-    jsonb_build_object(
-      'legacy_backfill', true,
-      'created_at', re.created_at,
-      'heading', re.heading,
-      'end_lat', re.end_lat,
-      'end_lng', re.end_lng,
-      'zone_limit_kmh', re.zone_limit_kmh
-    )
-  from public.road_events re
-  on conflict (source_name, source_event_id, source_revision) do nothing;
-end;
-$backfill$;
-
 -- Every new driver-created canonical event gets its immutable source record.
 create or replace function public.capture_driver_event_evidence()
 returns trigger
@@ -110,6 +87,30 @@ drop trigger if exists road_events_capture_evidence on public.road_events;
 create trigger road_events_capture_evidence
 after insert on public.road_events
 for each row execute function public.capture_driver_event_evidence();
+
+
+do $backfill$
+begin
+  lock table public.road_events in share row exclusive mode;
+  insert into public.event_evidence (
+    road_event_id, source_kind, source_name, source_event_id, source_revision, actor_id, action,
+    event_type, lat, lng, description, observed_at, received_at, raw_payload
+  )
+  select
+    re.id, 'legacy', 'legacy_backfill', re.id::text, 'initial', re.author_id, 'reported',
+    re.type, re.lat, re.lng, re.description, re.created_at, re.created_at,
+    jsonb_build_object(
+      'legacy_backfill', true,
+      'created_at', re.created_at,
+      'heading', re.heading,
+      'end_lat', re.end_lat,
+      'end_lng', re.end_lng,
+      'zone_limit_kmh', re.zone_limit_kmh
+    )
+  from public.road_events re
+  on conflict (source_name, source_event_id, source_revision) do nothing;
+end;
+$backfill$;
 
 -- External-source ingestion is service-role only. The caller must supply a stable
 -- source_event_id; feeds without native IDs must generate a deterministic fingerprint.
