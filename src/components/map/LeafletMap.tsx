@@ -87,6 +87,19 @@ function osmCameraIcon(camera: OsmCamera): L.DivIcon {
   })
 }
 
+function osmCameraTooltip(camera: OsmCamera): string {
+  return [
+    camera.type === "average_speed" ? "📏 Средняя скорость" : "📷 Камера скорости",
+    camera.maxspeed ? `Лимит: ${camera.maxspeed} км/ч` : "",
+    camera.direction !== undefined ? `Направление: ${Math.round(camera.direction)}°` : "",
+    camera.name ? escapeTooltipText(camera.name) : "",
+    camera.roadMatch
+      ? `Дорога: ${escapeTooltipText(camera.roadMatch.ref ?? camera.roadMatch.name ?? camera.roadMatch.highway)} · ${Math.round(camera.roadMatch.distanceM)} м`
+      : "",
+    "<small style='color:#888'>из OpenStreetMap</small>",
+  ].filter(Boolean).join("<br>")
+}
+
 function destIcon(): L.DivIcon {
   return L.divIcon({
     html: `<div style="font-size:32px;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.5))">🏁</div>`,
@@ -419,24 +432,19 @@ export function LeafletMap({
 
     // Добавляем новые
     for (const camera of osmCameras) {
-      if (osmMarkersRef.current.has(camera.id)) continue
+      const tooltipLines = osmCameraTooltip(camera)
+      const existing = osmMarkersRef.current.get(camera.id)
+      if (existing) {
+        existing.setLatLng([camera.lat, camera.lng])
+        existing.setIcon(osmCameraIcon(camera))
+        existing.setTooltipContent(tooltipLines)
+        continue
+      }
+
       const marker = L.marker([camera.lat, camera.lng], {
         icon: osmCameraIcon(camera),
         zIndexOffset: 200,
       })
-
-      // Тултип с информацией
-      const tooltipLines = [
-        camera.type === "average_speed" ? "📏 Средняя скорость" : "📷 Камера скорости",
-        camera.maxspeed ? `Лимит: ${camera.maxspeed} км/ч` : "",
-        camera.direction !== undefined ? `Направление: ${Math.round(camera.direction)}°` : "",
-        camera.name ? escapeTooltipText(camera.name) : "",
-        camera.roadMatch
-          ? `Дорога: ${escapeTooltipText(camera.roadMatch.ref ?? camera.roadMatch.name ?? camera.roadMatch.highway)} · ${Math.round(camera.roadMatch.distanceM)} м`
-          : "",
-        "<small style='color:#888'>из OpenStreetMap</small>",
-      ].filter(Boolean).join("<br>")
-
       marker.bindTooltip(tooltipLines, {
         permanent: false, direction: "top", offset: [0, -18],
         className: "leaflet-tooltip-dark",
