@@ -98,6 +98,17 @@ const northbound = road({
 })
 assert.equal(matchOsmCameraToRoad({ ...camera, direction: 90 }, [eastbound, northbound])?.wayId, "106")
 
+const ambiguousTwoWay = road({
+  id: "109",
+  ref: "N5",
+  oneway: undefined,
+  geometry: [
+    { lat: 51.999, lng: 5 },
+    { lat: 52.001, lng: 5 },
+  ],
+})
+assert.equal(matchOsmCameraToRoad({ ...camera, direction: 90 }, [eastbound, ambiguousTwoWay]), null)
+
 assert.equal(isDrivableOsmHighway("primary"), true)
 assert.equal(isDrivableOsmHighway("footway"), false)
 assert.equal(parseOsmRoadWays([
