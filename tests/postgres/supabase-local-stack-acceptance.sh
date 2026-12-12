@@ -85,29 +85,8 @@ until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"; do
   sleep 2
 done
 
-echo "Enabling pg_cron and disabling job execution before any project migration"
+echo "Checking real pg_cron extension; project cron command will be replaced with a local no-op"
 psql -X -v ON_ERROR_STOP=1 -c "create extension if not exists pg_cron;"
-psql -X -v ON_ERROR_STOP=1 -c "alter system set cron.launch_active_jobs = off;"
-psql -X -v ON_ERROR_STOP=1 -c "select pg_reload_conf();"
-
-launch_jobs="$(psql -XAtq -v ON_ERROR_STOP=1 -c "show cron.launch_active_jobs")"
-if [[ "$launch_jobs" != "off" ]]; then
-  context="$(psql -XAtq -v ON_ERROR_STOP=1 -c "select context from pg_settings where name = 'cron.launch_active_jobs'")"
-  if [[ "$context" == "postmaster" ]]; then
-    db_container="$(docker ps --format '{{.Names}}' | grep "supabase_db_${project_id}" | head -n 1 || true)"
-    if [[ -z "$db_container" ]]; then
-      echo "Could not identify isolated Supabase DB container; refusing to apply cron migrations" >&2
-      exit 1
-    fi
-    docker restart "$db_container" >/dev/null
-    until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"; do sleep 2; done
-    launch_jobs="$(psql -XAtq -v ON_ERROR_STOP=1 -c "show cron.launch_active_jobs")"
-  fi
-fi
-if [[ "$launch_jobs" != "off" ]]; then
-  echo "cron.launch_active_jobs is not off; refusing to schedule project jobs" >&2
-  exit 1
-fi
 
 echo "Applying canonical schema and historical migrations to real local Supabase"
 psql -X -v ON_ERROR_STOP=1 -f supabase/schema.sql
@@ -135,16 +114,34 @@ migrations=(
 
 for migration in "${migrations[@]}"; do
   echo "Applying $migration"
-  psql -X -v ON_ERROR_STOP=1 -f "$migration"
+  if [[ "$migration" == "supabase/migrations/0010_tg_sync_cron.sql" ]]; then
+    # Keep real pg_net/pg_cron/Vault calls, but never schedule an HTTP request
+    # to the production Supabase URL from a disposable local test.
+    python3 - "$migration" "$workdir/0010_tg_sync_cron.sql" <<'PY'
+import pathlib
+import re
+import sys
+
+source = pathlib.Path(sys.argv[1]).read_text()
+pattern = r"select cron\\.schedule\\('notify-event-sync', '30 seconds', \\$job\\$.*?\\$job\\$\\);"
+replacement = "select cron.schedule('notify-event-sync', '30 seconds', 'select 1;');"
+updated, count = re.subn(pattern, replacement, source, count=1, flags=re.DOTALL)
+if count != 1:
+    raise SystemExit("Expected exactly one notify-event-sync schedule block")
+if "rozkposfqotsgkoqqabm.supabase.co" in updated:
+    raise SystemExit("Production Supabase URL remains in local migration input")
+pathlib.Path(sys.argv[2]).write_text(updated)
+PY
+    psql -X -v ON_ERROR_STOP=1 -f "$workdir/0010_tg_sync_cron.sql"
+  else
+    psql -X -v ON_ERROR_STOP=1 -f "$migration"
+  fi
   if [[ "$migration" == "supabase/migrations/0013_telegram_only_limits.sql" ]]; then
     psql -X -v ON_ERROR_STOP=1 -f tests/postgres/full-history-seed-confirmations.sql
   fi
 done
 
 psql -X -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
-  IF current_setting('cron.launch_active_jobs') <> 'off' THEN
-    RAISE EXCEPTION 'cron jobs must remain disabled in the local test stack';
-  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_net') THEN
     RAISE EXCEPTION 'pg_net extension was not installed';
   END IF;
