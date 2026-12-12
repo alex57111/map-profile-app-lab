@@ -52,6 +52,16 @@ function eventIcon(event: RoadEvent): L.DivIcon {
   })
 }
 
+function escapeTooltipText(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character] ?? character)
+}
+
 // Иконка OSM камеры — отличается от пользовательских событий
 function osmCameraIcon(camera: OsmCamera): L.DivIcon {
   const isAvg = camera.type === "average_speed"
@@ -419,7 +429,10 @@ export function LeafletMap({
         camera.type === "average_speed" ? "📏 Средняя скорость" : "📷 Камера скорости",
         camera.maxspeed ? `Лимит: ${camera.maxspeed} км/ч` : "",
         camera.direction !== undefined ? `Направление: ${Math.round(camera.direction)}°` : "",
-        camera.name ? camera.name : "",
+        camera.name ? escapeTooltipText(camera.name) : "",
+        camera.roadMatch
+          ? `Дорога: ${escapeTooltipText(camera.roadMatch.ref ?? camera.roadMatch.name ?? camera.roadMatch.highway)} · ${Math.round(camera.roadMatch.distanceM)} м`
+          : "",
         "<small style='color:#888'>из OpenStreetMap</small>",
       ].filter(Boolean).join("<br>")
 
