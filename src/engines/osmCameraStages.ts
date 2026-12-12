@@ -1,4 +1,4 @@
-import { matchOsmCameraToRoad, parseOsmRoadWays, type OsmRoadMatch } from "./osmCameraRoadMatch"
+import { matchOsmCameraToRoad, parseOsmRoadWays, type OsmRoadMatch } from "./osmCameraRoadMatch.ts"
 
 export interface OsmCamera {
   id: string
