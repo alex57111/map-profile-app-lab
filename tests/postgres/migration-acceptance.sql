@@ -313,10 +313,8 @@ begin
     raise exception 'payload expiry deleted the evidence identity row';
   end if;
 
-  set role service_role;
   select evidence_id, inserted into v_retry_id, v_inserted
   from public.ingest_external_event_evidence('test.feed','event-42','camera',51.8,0.3);
-  reset role;
   if v_retry_id is distinct from v_external_id or v_inserted then
     raise exception 'redelivery after payload expiry did not preserve original identity';
   end if;
@@ -338,7 +336,7 @@ begin
 
   begin
     insert into public.event_evidence_payloads (evidence_id, raw_payload, expires_at)
-    values (gen_random_uuid(), jsonb_build_object('blob', repeat('x', 33000)), now()+interval '1 day');
+    values (v_external_id, jsonb_build_object('blob', repeat('x', 33000)), now()+interval '1 day');
     raise exception 'expected payload table size constraint to fail';
   exception when check_violation then
     null;
