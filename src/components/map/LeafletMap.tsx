@@ -192,7 +192,10 @@ export function LeafletMap({
       clusterGroupRef.current = cluster
     }
 
-    map.on("click", (e) => onMapClickRef.current(e.latlng.lat, e.latlng.lng))
+    map.on("click", (e) => {
+      recordTestLog({ category: "map", action: "map_tap", screen: "map" })
+      onMapClickRef.current(e.latlng.lat, e.latlng.lng)
+    })
     map.on("moveend", () => { const c = map.getCenter(); onMapMove?.({ lat: c.lat, lng: c.lng }) })
     map.on("zoomend", () => {
       recordTestLog({ category: "map", action: "map_zoom_changed", screen: "map", details: { zoom: map.getZoom(), source: autoZoom.isProgrammatic() ? "programmatic" : "user" } })
