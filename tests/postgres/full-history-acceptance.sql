@@ -5,6 +5,7 @@ declare
   v_count integer;
   v_event public.road_events;
   v_evidence integer;
+  v_schedule text;
 begin
   if to_regclass('public.event_evidence') is null
      or to_regclass('public.event_confirmation_history') is null
@@ -40,6 +41,14 @@ begin
      or not exists (select 1 from cron.job where jobname = 'data-retention')
      or not exists (select 1 from cron.job where jobname = 'event-evidence-payload-retention') then
     raise exception 'Expected cron job definitions, including evidence payload retention, were not registered';
+  end if;
+  select schedule into v_schedule from cron.job where jobname='data-retention';
+  if v_schedule <> '27 3 * * *' then
+    raise exception 'Existing data-retention cadence changed unexpectedly: %', v_schedule;
+  end if;
+  select schedule into v_schedule from cron.job where jobname='event-evidence-payload-retention';
+  if v_schedule <> '27 3 * * *' then
+    raise exception 'Evidence payload cleanup cadence is not aligned with data-retention: %', v_schedule;
   end if;
 
   if exists (
@@ -95,4 +104,4 @@ begin
 end;
 $history$;
 
-\echo 'Full schema + migrations 0001-0017 compatibility assertions passed.'
+\echo 'Full schema + migrations 0001-0018 compatibility assertions passed.'
