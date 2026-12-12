@@ -7,6 +7,7 @@ import { ProfileScreen } from './screens/ProfileScreen'
 import { useSettings } from './hooks/useSettings'
 import { FONT, SAFE_BOTTOM, TAB_HEIGHT } from './components/ui/tokens'
 import { getTelegramWebApp } from './lib/telegram'
+import { TestLogPanel } from './components/debug/TestLogPanel'
 
 type TabId = 'map' | 'chat' | 'profile'
 
@@ -50,6 +51,7 @@ function AppContent() {
     }}>
       {tab === 'map'     && <LocationScreen authStatus={authStatus} />}
       {tab === 'profile' && <ProfileScreen />}
+      <TestLogPanel />
 
       <nav style={{
         position: 'fixed', bottom: 0, left: 0, right: 0,
