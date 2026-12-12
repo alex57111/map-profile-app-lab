@@ -83,7 +83,24 @@
 - Заглушки записывают задания/секреты, но не запускают расписание и не выполняют HTTP-запросы. Поэтому production URL из cron-команды не вызывается.
 - Это подтверждает совместимость полной исторической SQL-схемы с миграциями 0001–0017 на PostgreSQL 16, но не является запуском полного Supabase local stack и не подтверждает совместимость реальных версий Supabase extensions.
 
-Следующий отдельный этап — disposable Supabase local stack, без подключения рабочего проекта и без запуска внешних cron jobs.
+### Проверка на disposable Supabase local stack
+
+Добавлен второй job в существующий workflow: `supabase-local-stack-acceptance`. Успешный прогон:
+- Workflow run `48961241067`, head `82a9ef80cf5247d25002f97a8b99e7580d99131d`.
+- Supabase CLI `3.6.0`; локальный Supabase stack с PostgreSQL 15.20, Auth, Realtime, Kong и PostgREST. Studio, Storage API, Edge Runtime, Logflare, Vector и вспомогательные сервисы исключены.
+- На настоящем локальном Supabase применены `supabase/schema.sql` и все миграции 0001–0017.
+- Проверены legacy backfill, автоматическое driver evidence, независимый счётчик без админов и регистрация cron jobs.
+- Реально установлены `pg_cron`, `pg_net`, используется локальный Supabase Vault; job definitions доступны через реальный `cron.job`.
+
+Меры изоляции:
+- Временный каталог и уникальный project ID на каждый GitHub run; порты выбираются динамически.
+- Нет `supabase link`, hosted project ref, access token или подключения к рабочему Supabase.
+- Временная копия только миграции 0010 сохраняет реальные extension/Vault/cron вызовы, но заменяет тело `notify-event-sync` на `select 1;`. Исходный SQL-файл не изменяется. Внешний HTTP-вызов на production URL не выполняется.
+- Supabase stack останавливается после теста.
+
+Граница: это reduced local stack с реальными DB/Auth/Realtime/API контейнерами и расширениями, но не полный запуск Storage, Edge Runtime и Studio. Это не production/staging test.
+
+Детали зафиксированы также в `docs/tasks/TASK-07-supabase-local-stack-acceptance.md`.
 
 ## Риски и ограничения
 
