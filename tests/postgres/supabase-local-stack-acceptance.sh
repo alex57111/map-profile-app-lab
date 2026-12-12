@@ -73,7 +73,8 @@ done
 
 echo "Enabling pg_cron and disabling job execution before any project migration"
 psql -X -v ON_ERROR_STOP=1 -c "create extension if not exists pg_cron;"
-psql -X -v ON_ERROR_STOP=1 -c "alter system set cron.launch_active_jobs = off; select pg_reload_conf();"
+psql -X -v ON_ERROR_STOP=1 -c "alter system set cron.launch_active_jobs = off;"
+psql -X -v ON_ERROR_STOP=1 -c "select pg_reload_conf();"
 
 launch_jobs="$(psql -XAtq -v ON_ERROR_STOP=1 -c "show cron.launch_active_jobs")"
 if [[ "$launch_jobs" != "off" ]]; then
