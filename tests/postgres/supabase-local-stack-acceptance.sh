@@ -11,6 +11,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
+read -r api_port db_port < <(python3 - <<'PY'
+import socket
+sockets = []
+for _ in range(2):
+    sock = socket.socket()
+    sock.bind(("0.0.0.0", 0))
+    sockets.append(sock)
+print(*(sock.getsockname()[1] for sock in sockets))
+for sock in sockets:
+    sock.close()
+PY
+)
+
 # This project is temporary and deliberately unlinked. No hosted Supabase
 # credentials, project refs, or access tokens are used.
 supabase --workdir "$workdir" init --force
@@ -21,13 +34,13 @@ project_id = "map-profile-app-lab-localtest"
 
 [api]
 enabled = true
-port = 55431
+port = ${api_port}
 schemas = ["public", "graphql_public"]
 extra_search_path = ["public", "extensions"]
 max_rows = 1000
 
 [db]
-port = 55432
+port = ${db_port}
 major_version = 15
 
 [db.seed]
@@ -62,7 +75,7 @@ supabase --workdir "$workdir" start \
   -x studio,imgproxy,storage-api,mailpit,edge-runtime,logflare,vector,supavisor,postgres-meta
 
 export PGHOST=127.0.0.1
-export PGPORT=55432
+export PGPORT="$db_port"
 export PGUSER=postgres
 export PGPASSWORD=postgres
 export PGDATABASE=postgres
