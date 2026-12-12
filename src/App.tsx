@@ -10,10 +10,16 @@ import { getTelegramWebApp } from './lib/telegram'
 
 type TabId = 'map' | 'chat' | 'profile'
 
-const CHAT_URL = 'https://t.me/+xgDlkNKGa39mMjUy'
+// В staging не используем ссылку на production-группу.
+// Для отдельного тестового чата URL будет задан отдельной настройкой после
+// создания тестовой группы/бота; production-поведение не меняется.
+const CHAT_URL = import.meta.env.VITE_STAGING === 'true'
+  ? ''
+  : 'https://t.me/+xgDlkNKGa39mMjUy'
 
 // «Чат» — не экран: клик открывает группу в Telegram, активная вкладка не меняется.
 function openChat() {
+  if (!CHAT_URL) return
   const wa = getTelegramWebApp()
   try {
     if (wa?.openTelegramLink) { wa.openTelegramLink(CHAT_URL); return }
