@@ -1,4 +1,4 @@
-import { bearingDeg, haversineMetres } from "./haversine"
+import { bearingDeg, haversineMetres } from "./haversine.ts"
 
 export interface OsmRoadWay {
   id: string
