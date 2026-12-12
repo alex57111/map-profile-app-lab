@@ -59,6 +59,17 @@ create table public.event_confirms (
   primary key (event_id, user_id)
 );
 
+insert into auth.users (id) values ('00000000-0000-0000-0000-000000000001');
+insert into public.profiles (id, is_admin) values ('00000000-0000-0000-0000-000000000001', false);
+insert into public.road_events (
+  id, author_id, type, lat, lng, description, created_at, updated_at
+) values (
+  '20000000-0000-0000-0000-000000000001',
+  '00000000-0000-0000-0000-000000000001',
+  'camera', 51.4, 0.09, 'pre-existing event for legacy backfill',
+  now() - interval '1 hour', now() - interval '1 hour'
+);
+
 create or replace function public.assert_real_user()
 returns void
 language plpgsql
