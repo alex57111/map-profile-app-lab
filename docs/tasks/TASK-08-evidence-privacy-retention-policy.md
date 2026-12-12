@@ -11,14 +11,14 @@
 5. `event_evidence.actor_id` and `road_event_id` have no foreign keys. This deliberately preserves evidence after an account or canonical event is deleted.
 6. `event_evidence` rejects UPDATE/DELETE through a database trigger.
 7. `data_retention()` removes expired `road_events` after the 3-day grace period, plus old vote-rate and Telegram-post rows. It does not purge `event_evidence`.
-8. External `raw_payload` is capped at 32 KiB per row, but there is no redaction policy or retention deadline for it. The unique source identity index also retains deduplication keys indefinitely.
+8. The external-ingestion RPC rejects `raw_payload` larger than 32 KiB, but the table has no matching CHECK constraint; privileged direct inserts could bypass the RPC limit. There is no redaction policy or retention deadline. The unique source identity index also retains deduplication keys indefinitely.
 
 ## Consequences
 
 - Deleting an account cascades its profile, authored canonical events and confirmation-history rows.
 - Evidence rows survive that deletion and may retain the deleted account's raw UUID in `actor_id`.
 - Evidence may outlive its canonical event, leaving `road_event_id` as a historical reference with no matching `road_events` row.
-- Evidence and raw payload can grow indefinitely. The 32 KiB input cap limits each row, not total storage.
+- Evidence and raw payload can grow indefinitely. The 32 KiB limit applies to the external-ingestion RPC, not every possible privileged write, and does not limit total storage.
 - The current design prioritizes provenance and deduplication over complete erasure. This is a product/privacy policy choice, not a migration defect by itself.
 
 ## Options requiring a product decision
