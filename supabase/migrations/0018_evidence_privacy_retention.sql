@@ -21,6 +21,10 @@ on conflict (auth_user_id) do nothing;
 
 alter table public.event_evidence add column actor_key uuid;
 
+-- Temporarily lift the append-only trigger only inside this atomic migration
+-- while existing rows are pseudonymized. The trigger is restored before commit.
+drop trigger if exists event_evidence_append_only on public.event_evidence;
+
 update public.event_evidence ee
 set actor_key = m.actor_key
 from public.event_actor_identity_map m
@@ -208,5 +212,9 @@ $schedule$;
 
 alter table public.event_evidence drop column actor_id;
 alter table public.event_evidence drop column raw_payload;
+
+create trigger event_evidence_append_only
+before update or delete on public.event_evidence
+for each row execute function public.prevent_event_evidence_mutation();
 
 commit;
