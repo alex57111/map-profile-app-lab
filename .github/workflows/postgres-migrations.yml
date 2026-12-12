@@ -80,6 +80,10 @@ jobs:
             echo "Applying $rollback"
             if [[ "$rollback" == "supabase/rollback/0018_evidence_privacy_retention_down.sql" ]]; then
               psql -v ON_ERROR_STOP=1 -c "SET app.allow_lossy_event_evidence_rollback = 'yes';" -f "$rollback"
+              psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
+                IF to_regclass('public.event_evidence_payloads') IS NOT NULL OR to_regclass('public.event_actor_identity_map') IS NOT NULL THEN RAISE EXCEPTION '0018 privacy tables remain after rollback'; END IF;
+                IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='event_evidence' AND column_name='actor_id') OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='event_evidence' AND column_name='raw_payload') THEN RAISE EXCEPTION '0018 legacy columns were not restored'; END IF;
+              END \$\$;"
             else
               psql -v ON_ERROR_STOP=1 -f "$rollback"
             fi
@@ -87,9 +91,8 @@ jobs:
       - name: Verify rollback removed migration objects
         run: |
           psql -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN
-            IF to_regclass('public.event_evidence') IS NULL THEN RAISE EXCEPTION 'event_evidence missing after rollback'; END IF;
+            IF to_regclass('public.event_evidence') IS NOT NULL THEN RAISE EXCEPTION 'event_evidence remains after rollback'; END IF;
             IF to_regclass('public.event_evidence_payloads') IS NOT NULL OR to_regclass('public.event_actor_identity_map') IS NOT NULL THEN RAISE EXCEPTION '0018 privacy tables remain after rollback'; END IF;
-            IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='event_evidence' AND column_name='actor_id') OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='event_evidence' AND column_name='raw_payload') THEN RAISE EXCEPTION '0018 legacy columns were not restored'; END IF;
             IF to_regclass('public.event_confirmation_history') IS NOT NULL THEN RAISE EXCEPTION 'event_confirmation_history remains after rollback'; END IF;
             IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='road_events' AND column_name IN ('client_request_id','independent_confirmations','last_independent_confirmed_at')) THEN RAISE EXCEPTION 'migration columns remain after rollback'; END IF;
           END \$\$;"
