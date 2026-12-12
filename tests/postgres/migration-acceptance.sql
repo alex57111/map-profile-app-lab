@@ -4,13 +4,15 @@ insert into auth.users (id) values
   ('00000000-0000-0000-0000-000000000001'),
   ('00000000-0000-0000-0000-000000000002'),
   ('00000000-0000-0000-0000-000000000003'),
-  ('00000000-0000-0000-0000-000000000004');
+  ('00000000-0000-0000-0000-000000000004')
+on conflict (id) do nothing;
 
 insert into public.profiles (id, is_admin) values
   ('00000000-0000-0000-0000-000000000001', false),
   ('00000000-0000-0000-0000-000000000002', false),
   ('00000000-0000-0000-0000-000000000003', true),
-  ('00000000-0000-0000-0000-000000000004', false);
+  ('00000000-0000-0000-0000-000000000004', false)
+on conflict (id) do nothing;
 
 select set_config('request.jwt.claims', '{"is_anonymous":false}', false);
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', false);
@@ -89,7 +91,7 @@ declare
 begin
   select count(*) into n from public.event_evidence
   where source_name = 'legacy_backfill' and source_event_id =
-    (select id::text from public.road_events where client_request_id = '10000000-0000-0000-0000-000000000001');
+    '20000000-0000-0000-0000-000000000001';
   if n <> 1 then raise exception 'legacy backfill expected exactly one evidence row, got %', n; end if;
 end;
 $$;
