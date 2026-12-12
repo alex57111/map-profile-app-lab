@@ -53,13 +53,14 @@ function eventIcon(event: RoadEvent): L.DivIcon {
 }
 
 function escapeTooltipText(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => ({
+  const entities: Record<string, string> = {
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;",
-  })[character] ?? character)
+  }
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character)
 }
 
 // Иконка OSM камеры — отличается от пользовательских событий
