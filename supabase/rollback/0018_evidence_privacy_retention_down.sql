@@ -16,7 +16,8 @@ begin;
 
 do $unschedule$
 begin
-  if to_regclass('cron.job') is not null then
+  if to_regclass('cron.job') is not null
+     and exists (select 1 from cron.job where jobname = 'event-evidence-payload-retention') then
     execute 'select cron.unschedule(''event-evidence-payload-retention'')';
   end if;
 end;
