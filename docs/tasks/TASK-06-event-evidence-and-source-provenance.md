@@ -106,7 +106,22 @@
 
 - Backfill фиксирует только текущее состояние старой карточки; старую историю источников восстановить нельзя.
 - `road_event_id` намеренно без FK: действующая `data_retention()` удаляет старые `road_events` через 3 дня после истечения. Свидетельство должно пережить удаление карточки.
-- `actor_id` намеренно без FK, чтобы удаление учётной записи не уничтожало историческое происхождение. Следствие: UUID пользователя и `raw_payload` остаются в evidence после удаления аккаунта; отдельной очистки evidence сейчас нет. Это требует отдельного решения по privacy/retention, см. `docs/tasks/TASK-08-evidence-privacy-retention-policy.md`.
+- До migration 0018 `actor_id` и `raw_payload` сохранялись в evidence бессрочно; этот риск закрывается отдельным follow-up TASK-08 / Lab PR #8. Migration 0018 заменяет auth UUID на opaque actor key, удаляет mapping при account deletion и выносит raw payload в отдельную таблицу с 90-дневным сроком.
 - `event_confirmation_history`, в отличие от `event_evidence`, удаляется каскадно при удалении пользователя или события; AFTER DELETE trigger пересчитывает независимый счётчик. Это нормальная текущая семантика миграции 0016, а не строгая неизменяемость при удалении.
 - Внешний импорт пока не связан с канонической карточкой, если caller не передал уже известный `road_event_id`. Нельзя считать, что одна evidence-запись автоматически означает одно отдельное дорожное событие.
 - Rollback удаляет журнал; перед откатом требуется экспорт/резервная копия.
+
+
+## TASK-08 follow-up — Lab PR #8
+
+Migration `0018_evidence_privacy_retention.sql` implements the approved B+C design without rewriting 0017:
+
+- `event_actor_identity_map` maps active auth users to random opaque actor keys; account deletion cascades only the mapping.
+- `event_evidence.actor_key` is retained without an FK; raw `actor_id` is removed. Orphan historical actor UUIDs become NULL rather than being copied.
+- Raw payload moves to private `event_evidence_payloads`, with a 32 KiB table constraint and a 90-day expiry from `received_at`.
+- Daily payload cleanup is scheduled at 03:27 UTC alongside the existing retention job. It deletes payload rows only; evidence source identity and deduplication keys remain.
+- Duplicate ingestion after payload expiry returns the original evidence ID and does not recreate payload.
+- Existing legacy payloads larger than 32 KiB are replaced during backfill with an explicit redaction marker.
+- Rollback is intentionally guarded and lossy after account deletion or payload expiry; see `supabase/rollback/0018_evidence_privacy_retention_down.sql`.
+
+Validation is being added to minimal PostgreSQL, full migration-history, and disposable Supabase local-stack acceptance. The migration is Lab-only and has not been applied to hosted Supabase.
