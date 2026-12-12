@@ -3,7 +3,7 @@ import type { EventsAdapter } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { EVENT_TYPE_CONFIG } from "../../../types/event"
 import { mockAuthAdapter } from "./auth"
-import { evaluateMockVote } from "./votePolicy"
+import { applyMockVoteToEvent, evaluateMockVote } from "./votePolicy"
 
 // Блок 6: negativeStreak — внутреннее поле мок-адаптера (аналог
 // road_events.negative_streak в SQL), в публичный RoadEvent-тип не входит.
@@ -131,18 +131,7 @@ export const mockEventsAdapter: EventsAdapter = {
     const ev = eventsStore.find((e) => e.id === eventId)
     if (!ev) return
 
-    if (vote === "yes") {
-      ev.positiveVotes++
-      ev.negativeStreak = 0
-    } else {
-      ev.negativeVotes++
-      ev.negativeStreak = (ev.negativeStreak ?? 0) + 1
-      // Admin "no" hides immediately; regular users need two consecutive "no".
-      if (isAdmin || ev.negativeStreak >= 2) {
-        ev.expiresAt = new Date(now - 60_000).toISOString()
-      }
-    }
-
+    applyMockVoteToEvent(ev, vote, isAdmin, now)
     notifySubscribers()
   },
 
