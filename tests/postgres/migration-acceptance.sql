@@ -167,6 +167,32 @@ begin
     if sqlerrm not like 'Invalid source name%' then raise; end if;
   end;
   begin
+    perform * from public.ingest_external_event_evidence('test.feed', '', 'camera', 51, 0);
+    raise exception 'expected empty source event ID to fail';
+  exception when others then
+    if sqlerrm not like 'Invalid source event ID%' then raise; end if;
+  end;
+  begin
+    perform * from public.ingest_external_event_evidence(
+      'test.feed', 'bad-revision', 'camera', 51, 0, null, null, '{}'::jsonb, repeat('r', 129)
+    );
+    raise exception 'expected oversized source revision to fail';
+  exception when others then
+    if sqlerrm not like 'Invalid source revision%' then raise; end if;
+  end;
+  begin
+    perform * from public.ingest_external_event_evidence('test.feed', 'bad-type', 'unknown', 51, 0);
+    raise exception 'expected unknown event type to fail';
+  exception when others then
+    if sqlerrm not like 'Unknown event type%' then raise; end if;
+  end;
+  begin
+    perform * from public.ingest_external_event_evidence('test.feed', 'bad-description', 'camera', 51, 0, repeat('d', 501));
+    raise exception 'expected oversized description to fail';
+  exception when others then
+    if sqlerrm not like 'Description too long%' then raise; end if;
+  end;
+  begin
     perform * from public.ingest_external_event_evidence('test.feed', 'bad-2', 'camera', 91, 0);
     raise exception 'expected invalid coordinates to fail';
   exception when others then
@@ -182,8 +208,14 @@ begin
     if sqlerrm not like 'Source payload too large%' then raise; end if;
   end;
   if has_table_privilege('anon', 'public.event_evidence', 'SELECT')
-     or has_table_privilege('authenticated', 'public.event_evidence', 'SELECT') then
-    raise exception 'client roles unexpectedly have direct SELECT on event_evidence';
+     or has_table_privilege('anon', 'public.event_evidence', 'INSERT')
+     or has_table_privilege('anon', 'public.event_evidence', 'UPDATE')
+     or has_table_privilege('anon', 'public.event_evidence', 'DELETE')
+     or has_table_privilege('authenticated', 'public.event_evidence', 'SELECT')
+     or has_table_privilege('authenticated', 'public.event_evidence', 'INSERT')
+     or has_table_privilege('authenticated', 'public.event_evidence', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.event_evidence', 'DELETE') then
+    raise exception 'client roles unexpectedly have direct privileges on event_evidence';
   end if;
 end;
 $validation$;
