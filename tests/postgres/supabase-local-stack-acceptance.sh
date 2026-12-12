@@ -57,9 +57,9 @@ enabled = false
 TOML
 
 echo "Starting isolated Supabase local stack (no hosted project link)"
+started=1
 supabase --workdir "$workdir" start \
   -x studio,imgproxy,storage-api,mailpit,edge-runtime,logflare,vector,supavisor,postgres-meta
-started=1
 
 export PGHOST=127.0.0.1
 export PGPORT=54322
