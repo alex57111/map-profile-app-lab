@@ -56,7 +56,7 @@ for each row execute function public.prevent_event_evidence_mutation();
 
 -- Backfill only what the current road_events row can prove.
 -- Historical source identity is explicitly marked as legacy, not guessed.
-do $
+do $backfill$
 begin
   lock table public.road_events in share row exclusive mode;
   insert into public.event_evidence (
@@ -77,7 +77,7 @@ begin
   from public.road_events re
   on conflict (source_name, source_event_id, source_revision) do nothing;
 end;
-$;
+$backfill$;
 
 -- Every new driver-created canonical event gets its immutable source record.
 create or replace function public.capture_driver_event_evidence()
