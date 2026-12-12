@@ -132,3 +132,11 @@ Do not claim rollback restores erased identifiers or expired payload bytes. The 
 - Do not apply SQL to hosted Supabase.
 - No merge or deploy.
 - The 90-day raw-payload period is an initial engineering default pending product/privacy review; production rollout remains blocked until that review is completed.
+
+
+## Implementation notes and residual privacy review
+
+- Existing privileged legacy payloads whose serialized JSON exceeds 32 KiB are replaced during backfill with a small explicit redaction marker; the migration does not copy an oversized value into the new payload table.
+- Payload cleanup is a separate pg_cron job at the existing daily 03:27 UTC cadence. The existing `data_retention()` body and its event/vote-rate/Telegram cleanup semantics are not changed.
+- The bounded `description` field remains in the evidence identity ledger in this phase. It is not raw JSON payload, but it is free text and could contain personal information; privacy review should decide whether it needs its own redaction/retention rule before production rollout.
+- The opaque actor key remains linkable across evidence rows for the same account while the account exists; after account deletion the mapping is removed, but the opaque key remains as historical pseudonymous metadata.
