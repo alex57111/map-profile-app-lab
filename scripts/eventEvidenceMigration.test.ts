@@ -12,7 +12,7 @@ const rollback = read("supabase/rollback/0017_event_evidence_provenance_down.sql
 const dollarQuoteTokens = (sql: string) => (sql.match(/\$\$/g) ?? []).length
 assert.equal(dollarQuoteTokens(migration) % 2, 0, "0017 migration must have balanced $$ function delimiters")
 assert.equal(dollarQuoteTokens(migration), 6, "0017 defines three PL/pgSQL functions")
-assert.equal((migration.match(/\\$backfill\\$/g) ?? []).length, 2, "0017 backfill block must have paired named delimiters")
+assert.equal(migration.split("$backfill$").length - 1, 2, "0017 backfill block must have paired named delimiters")
 assert.equal(dollarQuoteTokens(rollback), 0, "0017 rollback contains no function bodies")
 
 assert.match(migration, /create unique index if not exists event_evidence_source_identity_uidx/i)
