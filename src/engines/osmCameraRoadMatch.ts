@@ -1,4 +1,4 @@
-import { bearingDeg } from "./haversine"
+import { bearingDeg, haversineMetres } from "./haversine"
 
 export interface OsmRoadWay {
   id: string
@@ -125,8 +125,17 @@ function angularDifference(a: number, b: number): number {
 
 function roadIdentity(road: OsmRoadWay): string {
   if (road.ref) return `ref:${road.ref}`
-  if (road.name) return `name:${road.name.toLocaleLowerCase()}:${road.highway}`
+  if (road.name) return `name:${road.name.toLowerCase()}:${road.highway}`
   return `way:${road.id}`
+}
+
+function sameContinuousRoad(a: OsmRoadWay, b: OsmRoadWay): boolean {
+  if (roadIdentity(a) !== roadIdentity(b)) return false
+  const aEnds = [a.geometry[0], a.geometry[a.geometry.length - 1]]
+  const bEnds = [b.geometry[0], b.geometry[b.geometry.length - 1]]
+  return aEnds.some((aEnd) => bEnds.some((bEnd) =>
+    haversineMetres(aEnd.lat, aEnd.lng, bEnd.lat, bEnd.lng) <= 3
+  ))
 }
 
 interface Candidate {
@@ -181,16 +190,18 @@ export function matchOsmCameraToRoad(
     !Number.isFinite(ambiguityGapM) || ambiguityGapM < 0
   ) return null
 
-  const byRoad = new Map<string, Candidate>()
+  const candidates: Candidate[] = []
   for (const road of roads) {
     const candidate = candidateFor(camera, road)
     if (!candidate || candidate.distanceM > maxDistanceM) continue
-    const key = roadIdentity(road)
-    const previous = byRoad.get(key)
-    if (!previous || candidate.distanceM < previous.distanceM) byRoad.set(key, candidate)
+    const continuousIndex = candidates.findIndex((previous) => sameContinuousRoad(previous.road, road))
+    if (continuousIndex < 0) {
+      candidates.push(candidate)
+    } else if (candidate.distanceM < candidates[continuousIndex].distanceM) {
+      candidates[continuousIndex] = candidate
+    }
   }
-
-  const candidates = Array.from(byRoad.values()).sort((a, b) => a.distanceM - b.distanceM)
+  candidates.sort((a, b) => a.distanceM - b.distanceM)
   const best = candidates[0]
   if (!best) return null
 
