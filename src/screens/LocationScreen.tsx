@@ -537,7 +537,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       {!gps.simulated && (!gps.position || gps.status !== "active") && (
         <div style={{
           position: "fixed", left: 12, right: 12,
-          top: "calc(env(safe-area-inset-top, 0px) + 88px)",
+          top: "calc(env(safe-area-inset-top, 0px) + 132px)",
           zIndex: 2400, display: "flex", alignItems: "center", gap: 10,
           padding: "10px 12px", borderRadius: 12,
           background: "rgba(15,15,15,0.94)", color: "#fff",
@@ -567,13 +567,6 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       <LocationAccessBanner />
-
-      {!gps.simulated && (
-        <div
-          aria-label="Тестовая позиция не активна"
-          style={{ display: "none" }}
-        />
-      )}
 
       {gps.simulated && (
         <div
