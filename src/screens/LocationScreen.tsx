@@ -713,6 +713,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         onCreate={handleCreateEvent}
         onClose={() => { setAddSheetOpen(false); setPendingCoords(null) }}
         creating={creating}
+        disabled={!canCreateEvent}
       />
       <EventDetailSheet
         event={selectedEvent}
