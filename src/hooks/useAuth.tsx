@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAdapters } from './useAdapters'
 import { Sentry } from '../lib/sentry'
+import { recordTestLog } from '../lib/testLog'
 import { trySignInWithTelegram } from '../lib/telegramAuth'
 import type { AuthState, UserProfile } from '../types/user'
 
@@ -38,19 +39,27 @@ export function AuthProvider({ children }: Props) {
     auth.getCurrentUser().then(async (user) => {
       // Заход 57: внутри Telegram сначала пробуем вход по подписи Telegram (аккаунт «Telegram-ID»),
       // в том числе вместо старой анонимной сессии. Сбой → остаёмся как было (анонимно).
-      if ((!user || user.isAnonymous) && await trySignInWithTelegram()) {
-        const tgUser = await auth.getCurrentUser().catch(() => null)
-        if (tgUser) user = tgUser
+      if (!user || user.isAnonymous) {
+        const telegramSignedIn = await trySignInWithTelegram()
+        recordTestLog({ category: 'app', action: 'telegram_auth_result', details: { result: telegramSignedIn ? 'success' : 'failed' } })
+        if (telegramSignedIn) {
+          const tgUser = await auth.getCurrentUser().catch(() => null)
+          if (tgUser) user = tgUser
+        }
       }
       // v2.48: при работе с Supabase анонимный вход закрыт (сервер тоже отклоняет анонимов, SQL 0013).
       // Нет входа через Telegram → «не авторизован» (экран-подсказка), старая анонимная сессия сбрасывается.
       if (SUPABASE_STRICT && (!user || user.isAnonymous)) {
         await auth.signOut().catch(() => {})
+        recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'unauthenticated' } })
         if (!cancelled) setState({ status: 'unauthenticated' })
         return
       }
       if (cancelled) return
-      if (user) setState({ status: 'authenticated', user })
+      if (user) {
+        recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'authenticated' } })
+        setState({ status: 'authenticated', user })
+      }
       else auth.signInAnonymous().then((u) => { if (!cancelled) setState({ status: 'authenticated', user: u }) })
         .catch((e) => {
           if (!cancelled) setState({ status: 'unauthenticated' })
