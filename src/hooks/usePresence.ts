@@ -26,7 +26,9 @@ export function usePresence(position: GPSPosition | null, suspended = false, qua
   const [admin, setAdmin] = useState(false)
 
   const posRef = useRef<GPSPosition | null>(position)
+  const qualityRef = useRef<GpsQuality>(quality)
   posRef.current = position
+  qualityRef.current = quality
   const errorReported = useRef(false)
   const reportError = (e: unknown, op: string) => {
     if (errorReported.current) return // не засоряем Sentry повторами
