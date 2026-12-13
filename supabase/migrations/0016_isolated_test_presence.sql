@@ -65,10 +65,8 @@ begin
         speed = excluded.speed,
         updated_at = now();
 
-  if random() < 0.05 then
-    delete from public.test_user_presence
-    where updated_at < now() - interval '1 hour';
-  end if;
+  delete from public.test_user_presence
+  where updated_at < now() - interval '1 hour';
 end;
 $$;
 
