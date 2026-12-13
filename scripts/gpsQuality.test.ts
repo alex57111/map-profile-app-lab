@@ -1,7 +1,7 @@
 // Запуск: node --experimental-strip-types scripts/gpsQuality.test.ts
 // Качество связи GPS для плашки: good (зелёный) / poor (жёлтый) / none (красный).
 import assert from 'node:assert/strict'
-import { gpsQuality } from '../src/engines/gpsQuality.ts'
+import { canCreateManualEvent, gpsQuality } from '../src/engines/gpsQuality.ts'
 import type { GPSState } from '../src/types/geo.ts'
 
 const tests: Array<[string, () => void]> = []
@@ -47,6 +47,13 @@ t('итог — худшее из давности и точности', () => {
 })
 t('точность неизвестна — оценка только по давности', () => {
   assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000 }), NOW), 'good')
+})
+t('ручное событие разрешено только при свежем хорошем GPS и наличии позиции', () => {
+  const position = { lat: 52, lng: 36, heading: 0, speed: 0, accuracy: 10, timestamp: NOW }
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 10 }), NOW), true)
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW), false)
+  assert.equal(canCreateManualEvent(st({ position: null, status: 'lost', lastFixAt: NOW }), NOW), false)
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW - 31_000 }), NOW), false)
 })
 
 let fail = 0
