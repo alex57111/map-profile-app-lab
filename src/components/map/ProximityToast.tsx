@@ -36,6 +36,7 @@ export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
       setVoteError(true)
       return
     }
+    setVoteError(false)
     setTimeout(onDismiss, 500)
   }
 
