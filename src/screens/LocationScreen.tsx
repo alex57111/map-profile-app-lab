@@ -35,6 +35,7 @@ import { useAverageSpeedZone } from "../hooks/useAverageSpeedZone"
 import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
+import { gpsQuality } from "../engines/gpsQuality"
 import { useOsmCameras } from "../hooks/useOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
@@ -63,6 +64,7 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const canCreateEvent = authStatus === 'authenticated' && gps.position !== null && gpsQuality(gps, Date.now()) === 'good'
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
@@ -321,6 +323,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
+    if (!canCreateEvent) {
+      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_not_good' } })
+      return
+    }
     recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
@@ -343,7 +349,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
-  }, [createEvent])
+  }, [canCreateEvent, createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
@@ -369,13 +375,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [confirmEventRelevant])
 
   const handleFABPress = useCallback(() => {
-    if (selecting) return
-    if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
-    const center = gps.position
-      ? { lat: gps.position.lat, lng: gps.position.lng }
-      : mapCenterRef.current
+    if (selecting || !canCreateEvent || !gps.position) return
+    const center = { lat: gps.position.lat, lng: gps.position.lng }
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [gps.position, selecting, authStatus])
+  }, [canCreateEvent, gps.position, selecting])
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
@@ -678,7 +681,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         <RecenterButton active={autoCenter} onRecenter={handleRecenter} />
       </div>
       <ZoomPercentBadge minZoom={MAP_MIN_ZOOM} maxZoom={MAP_MAX_ZOOM} />
-      {!selecting && authStatus === 'authenticated' && <AddEventFAB onPress={handleFABPress} />}
+      {!selecting && authStatus === 'authenticated' && <AddEventFAB onPress={handleFABPress} disabled={!canCreateEvent || selecting} />}
       {!selecting && authStatus !== 'authenticated' && (
         // Вход ещё не завершён (или не удался) — показываем некликабельный
         // индикатор вместо активной кнопки создания события.
