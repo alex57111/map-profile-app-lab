@@ -16,25 +16,34 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
   const [voted, setVoted] = useState(false)
   const [voteError, setVoteError] = useState(false)
   const [alertKey, setAlertKey] = useState(0)
+  const startedAtRef = useRef(0)
 
-  // Сброс при новом алерте
+  const firstId = alerts[0]?.event.id
+
+  // Reset the lifecycle only when a different event becomes the first alert.
   useEffect(() => {
-    if (alerts.length === 0) { setProgress(100); setVoted(false); return }
+    startedAtRef.current = Date.now()
     setProgress(100)
     setVoted(false)
     setVoteError(false)
-    setAlertKey((k) => k + 1)
+    if (firstId) setAlertKey((key) => key + 1)
+  }, [firstId])
 
-    const start = Date.now()
-    const interval = setInterval(() => {
-      const elapsed = Date.now() - start
+  // Pause the countdown while the user is voting or needs to read a rejection.
+  // When it reaches zero, dismiss the alert instead of leaving a frozen popup.
+  useEffect(() => {
+    if (!firstId || voted || voteError) return
+    const interval = window.setInterval(() => {
+      const elapsed = Date.now() - startedAtRef.current
       const remaining = Math.max(0, 100 - (elapsed / AUTO_DISMISS_MS) * 100)
       setProgress(remaining)
-      if (remaining === 0) clearInterval(interval)
+      if (remaining === 0) {
+        window.clearInterval(interval)
+        onDismiss()
+      }
     }, 50)
-
-    return () => clearInterval(interval)
-  }, [alerts.length > 0 ? alerts[0]!.event.id : null]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => window.clearInterval(interval)
+  }, [firstId, voted, voteError, onDismiss])
 
   if (alerts.length === 0) return null
 
@@ -63,7 +72,7 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
       return
     }
     setVoteError(false)
-    setTimeout(onDismiss, 500)
+    onDismiss()
   }
 
   return (
