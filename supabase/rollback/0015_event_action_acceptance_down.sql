@@ -1,3 +1,7 @@
+-- Roll back migration 0015: remove explicit result RPCs and restore legacy functions.
+drop function if exists public.vote_on_event_result(uuid, boolean);
+drop function if exists public.confirm_event_relevant_result(uuid);
+
 -- Roll back migration 0015: restore the prior silent-ignore RPC behavior.
 -- Apply only if the preview migration must be reverted.
 
