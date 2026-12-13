@@ -40,7 +40,8 @@ function cluster(hits: Hit<RoadEvent>[]): Active[] {
 
 export function useProximityAlerts(
   position: GPSPosition | null,
-  events: RoadEvent[]
+  events: RoadEvent[],
+  simulationMode = false,
 ): { alerts: ProximityAlert[]; dismiss: () => void; failed: boolean } {
   const [active, setActive] = useState<Active[]>([])
   const [failed, setFailed] = useState(false)
@@ -48,6 +49,7 @@ export function useProximityAlerts(
   const coreRef = useRef<{ index: GridIndex<RoadEvent>; engine: ProximityEngine<RoadEvent> } | null>(null)
   const knownRef = useRef(new Map<string, RoadEvent>())
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const previousSimulationRef = useRef(false)
 
   const fail = useCallback((op: string, e: unknown) => {
     if (failedRef.current) return
@@ -78,6 +80,15 @@ export function useProximityAlerts(
       wa?.offEvent('activated', resync)
     }
   }, [])
+
+  // При включении симулятора сбрасываем историю реального трека. Иначе первая
+  // тестовая координата может считаться уже находящейся внутри зоны без алерта.
+  useEffect(() => {
+    if (simulationMode && !previousSimulationRef.current) {
+      try { coreRef.current?.engine.resync() } catch { /* ignore */ }
+    }
+    previousSimulationRef.current = simulationMode
+  }, [simulationMode])
 
   // Синхронизация индекса с событиями (speed_zone — отдельный механизм, как и в старом хуке).
   useEffect(() => {
@@ -112,7 +123,7 @@ export function useProximityAlerts(
       const hits = coreRef.current.engine.update({
         lat: position.lat, lng: position.lng, heading: position.heading,
         speed: position.speed, accuracy: position.accuracy, ts: position.timestamp,
-      })
+      }, { triggerOnFirstFix: simulationMode })
       if (hits.length === 0) return
       const batch = cluster(hits)
       setActive((prev) => {
@@ -128,7 +139,7 @@ export function useProximityAlerts(
     } catch (e) {
       fail('update', e)
     }
-  }, [position, fail])
+  }, [position, fail, simulationMode])
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
 
