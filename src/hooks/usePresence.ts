@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { OnlineUser } from '../types/user'
 import type { GPSPosition } from '../types/geo'
+import type { GpsQuality } from '../engines/gpsQuality'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
 import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers, reportTestPresence, removeTestPresenceRemote, fetchTestOnlineUsers } from '../lib/presenceApi'
@@ -17,7 +18,7 @@ const MAX_FIX_AGE_MS = 20_000 // позицию старше — не отпра
 
 const NO_USERS: OnlineUser[] = []
 
-export function usePresence(position: GPSPosition | null, suspended = false) {
+export function usePresence(position: GPSPosition | null, suspended = false, quality: GpsQuality = 'good') {
   const auth = useAuth()
   const authenticated = auth.status === 'authenticated'
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>(NO_USERS)
@@ -60,7 +61,7 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     const tick = () => {
       const p = posRef.current
       if (stopped || document.visibilityState !== 'visible') return
-      if (!p || Date.now() - p.timestamp > MAX_FIX_AGE_MS) { remove(); return }
+      if (!p || qualityRef.current !== 'good' || Date.now() - p.timestamp > MAX_FIX_AGE_MS) { remove(); return }
       if (reporting) return
       reporting = true
       report(p.lat, p.lng, p.heading, p.speed)
