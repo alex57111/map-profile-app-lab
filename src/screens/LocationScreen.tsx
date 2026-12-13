@@ -534,10 +534,72 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
       {/* Кнопка GPS/recenter возвращена (заход 31) — затемняется без тапа
           30 сек, как и раньше (заход 27). */}
+      {!gps.simulated && (!gps.position || gps.status !== "active") && (
+        <div style={{
+          position: "fixed", left: 12, right: 12,
+          top: "calc(env(safe-area-inset-top, 0px) + 88px)",
+          zIndex: 2400, display: "flex", alignItems: "center", gap: 10,
+          padding: "10px 12px", borderRadius: 12,
+          background: "rgba(15,15,15,0.94)", color: "#fff",
+          border: "1px solid rgba(234,179,8,0.65)",
+          boxShadow: "0 3px 12px rgba(0,0,0,0.35)", fontSize: 12,
+        }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 800, color: "#FACC15", marginBottom: 3 }}>
+              GPS: {gps.status.toUpperCase()}
+            </div>
+            <div style={{ color: "#D4D4D4", lineHeight: 1.35 }}>
+              {!trackLocation
+                ? "Автотрекинг выключен в настройках. Можно запустить GPS вручную."
+                : gps.error || "Ожидаем координаты. Проверьте разрешение геолокации на устройстве."}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { gps.stop(); gps.start() }}
+            style={{
+              flexShrink: 0, minHeight: 38, padding: "0 12px", borderRadius: 9,
+              border: 0, background: "#F97316", color: "#111",
+              fontSize: 12, fontWeight: 800,
+            }}
+          >ПОВТОРИТЬ GPS</button>
+        </div>
+      )}
+
+      <LocationAccessBanner />
+
+      {!gps.simulated && (
+        <div
+          aria-label="Тестовая позиция не активна"
+          style={{ display: "none" }}
+        />
+      )}
+
+      {gps.simulated && (
+        <div
+          aria-label="Симулируемая позиция"
+          style={{
+            position: "fixed", left: "50%", top: "calc(50vh - 28px)",
+            transform: "translate(-50%, -50%)", width: 80, height: 80,
+            zIndex: 2600, pointerEvents: "none",
+            filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.65))",
+          }}
+        >
+          <svg width={80} height={80} viewBox="0 0 40 40">
+            <g transform={`rotate(${gps.simulationHeading}, 20, 20)`}>
+              <polygon points="20,4 28,32 20,26 12,32" fill="#EF4444" stroke="white" strokeWidth="1.5" />
+            </g>
+            <circle cx="20" cy="20" r="5" fill="#EF4444" stroke="white" strokeWidth="2" />
+          </svg>
+        </div>
+      )}
+
       {gps.simulated && (
         <div style={{
-          position: "absolute", right: 12, bottom: 195, width: 232,
-          padding: 12, borderRadius: 14, zIndex: 520,
+          position: "fixed", right: 12,
+          bottom: "calc(56px + env(safe-area-inset-bottom, 0px) + 184px)",
+          width: 232, maxWidth: "calc(100vw - 24px)",
+          padding: 12, borderRadius: 14, zIndex: 2500,
           background: "rgba(15,15,15,0.94)", color: "#fff",
           border: "1px solid rgba(239,68,68,0.65)",
           boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
@@ -598,7 +660,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         onClick={handleGpsSimulationToggle}
         aria-label={gps.simulated ? "Выключить GPS Simulator" : "Включить GPS Simulator"}
         style={{
-          position: "absolute", right: 12, bottom: 140, zIndex: 530,
+          position: "fixed", right: 12,
+          bottom: "calc(56px + env(safe-area-inset-bottom, 0px) + 140px)",
+          zIndex: 2700,
           minWidth: 104, height: 38, padding: "0 12px",
           borderRadius: 20, border: gps.simulated ? "1px solid #FCA5A5" : "1px solid rgba(255,255,255,0.25)",
           background: gps.simulated ? "rgba(185,28,28,0.95)" : "rgba(26,26,26,0.88)",
@@ -606,6 +670,16 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           boxShadow: "0 2px 8px rgba(0,0,0,0.35)", backdropFilter: "blur(6px)",
         }}
       >{gps.simulated ? "GPS OFF" : "GPS TEST"}</button>
+
+      {import.meta.env.VITE_USE_SUPABASE !== "true" && (
+        <div style={{
+          position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + 12px)",
+          right: 12, zIndex: 2300, padding: "6px 9px",
+          borderRadius: 8, background: "rgba(120,53,15,0.94)",
+          color: "#FFEDD5", border: "1px solid rgba(251,146,60,0.65)",
+          fontSize: 10, fontWeight: 800, pointerEvents: "none",
+        }}>EVENTS: LOCAL MOCK · БЕЗ СИНХРОНИЗАЦИИ</div>
+      )}
 
       <div style={{ opacity: idle ? 0.25 : 1, transition: "opacity 0.5s ease" }}>
         <RecenterButton active={autoCenter} onRecenter={handleRecenter} />
