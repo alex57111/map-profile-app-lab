@@ -16,21 +16,26 @@ export function LocationAccessBanner() {
 
   let text: string | null = null
   let canOpen = false
-  if (a.requested && !a.granted) {
-    text = 'Telegram не разрешил этому приложению геолокацию. Включите доступ — без него карта не видит вас.'
-    canOpen = true
-  } else if (!a.available) {
-    // Заход 61: на компьютере Telegram геолокацию не передаёт вообще — «настройки телефона» там не помогут.
+  if (!a.available) {
+    // Telegram Desktop does not provide device location. Mobile location services
+    // must be enabled at the OS level before the bot permission can work.
     text = onMobile
       ? 'Службы геолокации на устройстве недоступны. Включите геолокацию в настройках телефона.'
       : 'Telegram на компьютере не передаёт геолокацию. Для GPS откройте приложение с телефона; здесь события можно смотреть и ставить вручную, нажимая на карту.'
+  } else if (!a.granted) {
+    // Show the permission action even before the first request. LocationManager
+    // does not grant access just because the app's own "Allow" screen was accepted.
+    text = a.requested
+      ? 'Telegram ещё не разрешил этому приложению геолокацию. Откройте настройки доступа и разрешите местоположение.'
+      : 'Нужно отдельно разрешить геолокацию для этого бота в Telegram.'
+    canOpen = true
   }
   if (!text) return null
 
   return (
     <div style={{
-      position: 'absolute', left: 12, right: 12, top: `calc(${SAFE_TOP} + 64px)`, zIndex: 450,
-      backgroundColor: COLORS.mapOverlayHd, border: `1px solid ${COLORS.error}`,
+      position: 'fixed', left: 12, right: 12, top: `calc(${SAFE_TOP} + 12px)`, zIndex: 3200,
+      backgroundColor: COLORS.mapOverlayHd, border: `1px solid ${COLORS.error}`, maxWidth: 520, margin: '0 auto',
       borderRadius: RADIUS.md, padding: '10px 12px', color: COLORS.textPrimary,
       fontSize: FONT.sm, display: 'flex', flexDirection: 'column', gap: 8,
     }}>
