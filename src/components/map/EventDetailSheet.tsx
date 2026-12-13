@@ -62,7 +62,7 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
       setVoted(true)
       setVoteError(null)
     } else {
-      setVoteError('Голос не принят. Проверьте соединение и интервал между голосами (30 секунд).')
+      setVoteError('Голос не принят: возможно, он уже учтён или действует ограничение частоты.')
     }
   }
 
@@ -75,7 +75,7 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
         setConfirmed(true)
         setConfirmError(null)
       } else {
-        setConfirmError('Подтверждение не принято. Повторить можно через 10 минут.')
+        setConfirmError('Подтверждение не принято: возможно, событие уже подтверждено недавно или больше недоступно.')
       }
     } finally {
       setConfirming(false)
