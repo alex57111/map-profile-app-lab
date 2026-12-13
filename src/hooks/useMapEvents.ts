@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { useAdapters } from './useAdapters'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
+import { recordTestLog } from '../lib/testLog'
 import { notifyEventCreated, syncEventPosts } from '../lib/notifyEvent'
 import type { RoadEvent, CreateEventPayload } from '../types/event'
 import type { Coords } from '../types/geo'
@@ -25,7 +26,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
     } catch (e) {
       Sentry.captureException(e, { tags: { op: 'useMapEvents.refreshEvents', reason } })
     }
-  }, [eventsAdapter, refreshEvents])
+  }, [eventsAdapter])
 
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
@@ -86,7 +87,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
       })
       throw e
     }
-  }, [eventsAdapter])
+  }, [eventsAdapter, refreshEvents])
 
   return { events, createEvent, voteOnEvent, confirmEventRelevant, creating }
 }
