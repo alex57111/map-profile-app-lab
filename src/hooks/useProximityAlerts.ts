@@ -40,7 +40,8 @@ function cluster(hits: Hit<RoadEvent>[]): Active[] {
 
 export function useProximityAlerts(
   position: GPSPosition | null,
-  events: RoadEvent[]
+  events: RoadEvent[],
+  simulationMode = false,
 ): { alerts: ProximityAlert[]; dismiss: () => void; failed: boolean } {
   const [active, setActive] = useState<Active[]>([])
   const [failed, setFailed] = useState(false)
@@ -48,6 +49,9 @@ export function useProximityAlerts(
   const coreRef = useRef<{ index: GridIndex<RoadEvent>; engine: ProximityEngine<RoadEvent> } | null>(null)
   const knownRef = useRef(new Map<string, RoadEvent>())
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const positionRef = useRef(position)
+  positionRef.current = position
+  const previousSimulationRef = useRef(false)
 
   const fail = useCallback((op: string, e: unknown) => {
     if (failedRef.current) return
@@ -60,6 +64,21 @@ export function useProximityAlerts(
   const dismiss = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
     setActive([])
+  }, [])
+
+  const publishHits = useCallback((hits: Hit<RoadEvent>[]) => {
+    if (hits.length === 0) return
+    const batch = cluster(hits)
+    setActive((prev) => {
+      const ids = new Set(batch.map((b) => b.event.id))
+      return [...batch, ...prev.filter((p) => !ids.has(p.event.id))].slice(0, MAX_ALERTS)
+    })
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setActive([]), AUTO_DISMISS_MS)
+    const first = batch[0]!
+    const label = EVENT_TYPE_CONFIG[first.event.type].label
+    const dist = Math.round(hits[0]!.distanceM / 10) * 10
+    notifyProximity(`${first.dir === 'ahead' ? 'Впереди' : 'Рядом'} ${label}, ${dist} метров`)
   }, [])
 
   // Звук: разблокировка по тапу пользователя.
@@ -78,6 +97,15 @@ export function useProximityAlerts(
       wa?.offEvent('activated', resync)
     }
   }, [])
+
+  // При включении симулятора сбрасываем историю реального трека. Иначе первая
+  // тестовая координата может считаться уже находящейся внутри зоны без алерта.
+  useEffect(() => {
+    if (simulationMode && !previousSimulationRef.current) {
+      try { coreRef.current?.engine.resync() } catch { /* ignore */ }
+    }
+    previousSimulationRef.current = simulationMode
+  }, [simulationMode])
 
   // Синхронизация индекса с событиями (speed_zone — отдельный механизм, как и в старом хуке).
   useEffect(() => {
@@ -100,10 +128,24 @@ export function useProximityAlerts(
       }
       for (const id of knownRef.current.keys()) if (!next.has(id)) index.remove(id)
       knownRef.current = next
+      // В режиме симуляции событие может появиться уже рядом с фиксированной
+      // стрелкой. Проверяем текущую тестовую позицию сразу после обновления индекса.
+      const currentPosition = positionRef.current
+      if (simulationMode && currentPosition) {
+        const hits = coreRef.current.engine.update({
+          lat: currentPosition.lat,
+          lng: currentPosition.lng,
+          heading: currentPosition.heading,
+          speed: currentPosition.speed,
+          accuracy: currentPosition.accuracy,
+          ts: Math.max(Date.now(), currentPosition.timestamp + 1),
+        }, { triggerOnFirstFix: true })
+        publishHits(hits)
+      }
     } catch (e) {
       fail('syncEvents', e)
     }
-  }, [events, fail])
+  }, [events, fail, simulationMode, publishHits])
 
   // Обработка каждого фикса.
   useEffect(() => {
@@ -112,23 +154,12 @@ export function useProximityAlerts(
       const hits = coreRef.current.engine.update({
         lat: position.lat, lng: position.lng, heading: position.heading,
         speed: position.speed, accuracy: position.accuracy, ts: position.timestamp,
-      })
-      if (hits.length === 0) return
-      const batch = cluster(hits)
-      setActive((prev) => {
-        const ids = new Set(batch.map((b) => b.event.id))
-        return [...batch, ...prev.filter((p) => !ids.has(p.event.id))].slice(0, MAX_ALERTS)
-      })
-      if (timerRef.current) clearTimeout(timerRef.current)
-      timerRef.current = setTimeout(() => setActive([]), AUTO_DISMISS_MS)
-      const first = batch[0]!
-      const label = EVENT_TYPE_CONFIG[first.event.type].label
-      const dist = Math.round(hits[0]!.distanceM / 10) * 10
-      notifyProximity(`${first.dir === 'ahead' ? 'Впереди' : 'Рядом'} ${label}, ${dist} метров`)
+      }, { triggerOnFirstFix: simulationMode })
+      publishHits(hits)
     } catch (e) {
       fail('update', e)
     }
-  }, [position, fail])
+  }, [position, fail, simulationMode, publishHits])
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
 

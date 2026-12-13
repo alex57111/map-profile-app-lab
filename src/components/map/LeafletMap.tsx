@@ -99,6 +99,8 @@ interface Props {
   onlineUsers: OnlineUser[]
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
   autoCenter: boolean
+  simulationMode?: boolean
+  simulationFollow?: boolean
   routes?: Route[]
   activeRoute?: Route | null
   destination?: Coords | null
@@ -115,7 +117,7 @@ const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
   position, events, onlineUsers, osmCameras = [],
-  autoCenter, routes, activeRoute, destination, selecting,
+  autoCenter, simulationMode = false, simulationFollow = false, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -161,7 +163,11 @@ export function LeafletMap({
     // Единый хост без a/b/c — так требует политика тайлов OSM (заход 41); HTTP/2 и
     // кэш по Cache-Control обеспечивает сам браузер.
     const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: MAP_MAX_ZOOM, attribution: "© OpenStreetMap",
+      maxZoom: MAP_MAX_ZOOM,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
+      keepBuffer: 3,
+      updateWhenIdle: true,
+      updateWhenZooming: false,
     }).addTo(map)
     // Пилот собственных тайлов (Орёл): внутри покрытия файла — PMTiles, снаружи — OSM.
     // Без VITE_PMTILES_URL или при любой ошибке загрузки поведение прежнее.
@@ -241,6 +247,15 @@ export function LeafletMap({
   // Позиция пользователя
   useEffect(() => {
     const map = mapRef.current
+    if (simulationMode) {
+      ownMarkerRef.current?.remove()
+      ownMarkerRef.current = null
+      prevPosRef.current = null
+      if (map && simulationFollow && position) {
+        map.panTo([position.lat, position.lng], { animate: false })
+      }
+      return
+    }
     if (!map || !position) return
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
@@ -287,7 +302,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, simulationMode, simulationFollow]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {
@@ -430,7 +445,11 @@ export function LeafletMap({
     }
   }, [onlineUsers]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" } as CSSProperties} />
+  return (
+    <>
+      <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" } as CSSProperties} />
+    </>
+  )
 }
 
 export function RecenterButton({ onRecenter, active }: { onRecenter: () => void; active: boolean }) {

@@ -15,7 +15,7 @@ type TabId = 'map' | 'chat' | 'profile'
 // Для отдельного тестового чата URL будет задан отдельной настройкой после
 // создания тестовой группы/бота; production-поведение не меняется.
 const CHAT_URL = import.meta.env.VITE_STAGING === 'true'
-  ? ''
+  ? (import.meta.env.VITE_STAGING_CHAT_URL ?? '')
   : 'https://t.me/+xgDlkNKGa39mMjUy'
 
 // «Чат» — не экран: клик открывает группу в Telegram, активная вкладка не меняется.

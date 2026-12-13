@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { useAdapters } from './useAdapters'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
+import { recordTestLog } from '../lib/testLog'
 import { notifyEventCreated, syncEventPosts } from '../lib/notifyEvent'
 import type { RoadEvent, CreateEventPayload } from '../types/event'
 import type { Coords } from '../types/geo'
@@ -15,6 +16,20 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
 
+  // Realtime — доставка изменений с минимальной задержкой. После собственных
+  // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
+  const refreshEvents = useCallback(async (reason: string): Promise<RoadEvent[] | null> => {
+    try {
+      const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
+      setEvents(fresh)
+      recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
+      return fresh
+    } catch (e) {
+      Sentry.captureException(e, { tags: { op: 'useMapEvents.refreshEvents', reason } })
+      return null
+    }
+  }, [eventsAdapter])
+
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
@@ -22,14 +37,16 @@ export function useMapEvents(_bounds: MapBounds | null) {
       setEvents(all)
     })
     unsubRef.current = unsub
+    void refreshEvents('screenOpen')
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
     return () => { unsub(); unsubRef.current = null }
-  }, [eventsAdapter])
+  }, [eventsAdapter, refreshEvents])
 
   const createEvent = useCallback(async (payload: CreateEventPayload): Promise<void> => {
     setCreating(true)
     try {
       const created = await eventsAdapter.createEvent(payload)
+      await refreshEvents('afterCreate')
       notifyEventCreated(created.id, created.lat, created.lng)
     } catch (e) {
       Sentry.captureException(e, {
@@ -43,26 +60,43 @@ export function useMapEvents(_bounds: MapBounds | null) {
     } finally {
       setCreating(false)
     }
-  }, [eventsAdapter, authStatus])
+  }, [eventsAdapter, authStatus, refreshEvents])
 
-  const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<void> => {
+  const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<boolean> => {
     try {
+      const before = events.find((event) => event.id === eventId)
       await eventsAdapter.voteOnEvent(eventId, vote)
-      // Два «нет» подряд скрывают событие — заодно убираем его сообщение из группы.
+      const fresh = await refreshEvents('afterVote')
+      if (!fresh) return false
+
+      const after = fresh.find((event) => event.id === eventId)
+      if (before && after) {
+        const previousCount = vote === 'yes' ? before.positiveVotes : before.negativeVotes
+        const currentCount = vote === 'yes' ? after.positiveVotes : after.negativeVotes
+        // vote_on_event may silently ignore a duplicate/rate-limited request.
+        // Verify persisted counters before the UI reports that the vote counted.
+        if (currentCount <= previousCount) {
+          recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
+          return false
+        }
+      }
+
       syncEventPosts()
+      return true
     } catch (e) {
       Sentry.captureException(e, {
         tags: { op: 'useMapEvents.voteOnEvent' },
         extra: { eventId, vote },
       })
-      throw e
+      return false
     }
-  }, [eventsAdapter])
+  }, [events, eventsAdapter, refreshEvents])
 
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
   const confirmEventRelevant = useCallback(async (eventId: string): Promise<void> => {
     try {
       await eventsAdapter.confirmEventRelevant(eventId)
+      await refreshEvents('afterConfirm')
     } catch (e) {
       Sentry.captureException(e, {
         tags: { op: 'useMapEvents.confirmEventRelevant' },
@@ -70,7 +104,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
       })
       throw e
     }
-  }, [eventsAdapter])
+  }, [eventsAdapter, refreshEvents])
 
   return { events, createEvent, voteOnEvent, confirmEventRelevant, creating }
 }

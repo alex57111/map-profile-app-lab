@@ -5,7 +5,7 @@ import type { ProximityAlert } from '../../hooks/useProximityAlerts'
 
 interface Props {
   alerts: ProximityAlert[]
-  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<void>
+  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<boolean>
   onDismiss: () => void
 }
 
@@ -14,9 +14,10 @@ interface Props {
 // работает; при сбое LocationScreen показывает старый EventAheadAlert.
 export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
   const [voted, setVoted] = useState(false)
+  const [voteError, setVoteError] = useState(false)
   const first = alerts[0]
   const firstId = first?.event.id
-  useEffect(() => { setVoted(false) }, [firstId])
+  useEffect(() => { setVoted(false); setVoteError(false) }, [firstId])
 
   if (!first) return null
   const cfg = EVENT_TYPE_CONFIG[first.event.type]
@@ -29,7 +30,13 @@ export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
   const vote = async (v: 'yes' | 'no') => {
     if (voted) return
     setVoted(true)
-    await onVote(first.event.id, v)
+    const accepted = await onVote(first.event.id, v)
+    if (!accepted) {
+      setVoted(false)
+      setVoteError(true)
+      return
+    }
+    setVoteError(false)
     setTimeout(onDismiss, 500)
   }
 
@@ -76,6 +83,11 @@ export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
         <button onClick={onDismiss} aria-label="Закрыть"
           style={{ ...btn, color: COLORS.textSecond }}>✕</button>
       </div>
+      {voteError && (
+        <div role="alert" style={{ pointerEvents: 'none', marginTop: 6, padding: '5px 8px', borderRadius: 6, background: COLORS.bgCard, color: COLORS.error, fontSize: FONT.xs }}>
+          Голос не принят. Повторите через 30 секунд или проверьте соединение.
+        </div>
+      )}
     </div>
   )
 }

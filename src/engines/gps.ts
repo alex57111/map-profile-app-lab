@@ -83,7 +83,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 export class GPSEngine {
-  private watchId: number | null = null
+  private watchId: number | null = null // high-accuracy GPS/network watcher
+  private coarseWatchId: number | null = null // fused network/Wi-Fi/cell fallback
   private telegramPollId: ReturnType<typeof setInterval> | null = null
   private watchdogId: ReturnType<typeof setInterval> | null = null
   private stopped = false
@@ -166,31 +167,57 @@ export class GPSEngine {
   }
 
   private startBrowserWatch(): void {
-    if (this.watchId !== null) return
-    if (!navigator.geolocation) {
-      this.opts.onError('denied', 'Геолокация не поддерживается устройством')
+    const geo = navigator.geolocation
+    if (!geo) {
+      if (!this.inTelegram || this.lastTgFixAt === 0) {
+        this.opts.onError('denied', 'Геолокация не поддерживается устройством')
+      }
       return
     }
-    // Быстрый грубый фикс (сеть/кэш) — карта центрируется, пока ждём точный GPS.
-    try {
-      navigator.geolocation.getCurrentPosition(
-        (raw) => this.handleRaw(raw),
-        () => { /* ошибки обрабатывает watchPosition */ },
-        { enableHighAccuracy: false, maximumAge: 60_000, timeout: 8_000 }
-      )
-    } catch { /* нет — не страшно */ }
-    this.watchId = navigator.geolocation.watchPosition(
-      (raw) => this.handleRaw(raw),
-      (err) => this.handleGeoError(err),
-      { enableHighAccuracy: true, maximumAge: this.opts.maxAge, timeout: this.opts.timeout }
-    )
+
+    // Быстрый сетевой фикс. enableHighAccuracy:false позволяет ОС использовать
+    // доступные Wi-Fi/сотовые источники, не требуя немедленного GNSS-фикса.
+    if (this.coarseWatchId === null) {
+      try {
+        this.coarseWatchId = geo.watchPosition(
+          (raw) => this.handleRaw(raw),
+          (err) => this.handleGeoError(err),
+          { enableHighAccuracy: false, maximumAge: 15_000, timeout: 20_000 },
+        )
+      } catch {
+        // Высокоточный watcher ниже остаётся независимым fallback.
+      }
+    }
+
+    // Параллельный высокоточный watcher: браузер/ОС сам выбирает доступные
+    // GNSS и fused providers. Нельзя программно включить Wi-Fi или GPS.
+    if (this.watchId === null) {
+      try {
+        this.watchId = geo.watchPosition(
+          (raw) => this.handleRaw(raw),
+          (err) => this.handleGeoError(err),
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
+        )
+      } catch {
+        if (this.coarseWatchId === null) {
+          this.opts.onError('error', 'Не удалось запустить источники геолокации')
+        }
+      }
+    }
   }
 
   private restartSources(): void {
     this.lastRestartAt = Date.now()
-    if (this.watchId !== null) {
-      try { navigator.geolocation.clearWatch(this.watchId) } catch { /* ignore */ }
+    const geo = navigator.geolocation
+    if (geo && this.watchId !== null) {
+      try { geo.clearWatch(this.watchId) } catch { /* ignore */ }
       this.watchId = null
+    }
+    if (geo && this.coarseWatchId !== null) {
+      try { geo.clearWatch(this.coarseWatchId) } catch { /* ignore */ }
+      this.coarseWatchId = null
+    }
+    if (!this.inTelegram || Date.now() - this.lastTgFixAt > FALLBACK_AFTER_MS) {
       this.startBrowserWatch()
     }
   }
@@ -199,8 +226,12 @@ export class GPSEngine {
     if (this.stopped) return
     const now = Date.now()
     const idle = now - this.lastRawAt
-    if (this.inTelegram && this.watchId === null && idle > FALLBACK_AFTER_MS) this.startBrowserWatch()
-    if (idle > RESTART_AFTER_MS && now - this.lastRestartAt > RESTART_AFTER_MS) this.restartSources()
+    // Telegram LocationManager может продолжать возвращать coarse/устаревшие
+    // координаты. Это не должно блокировать независимый browser fallback.
+    if (this.inTelegram && now - this.lastTgFixAt > FALLBACK_AFTER_MS &&
+      (this.watchId === null || this.coarseWatchId === null)) this.startBrowserWatch()
+    if (idle > RESTART_AFTER_MS && now - this.lastRestartAt > RESTART_AFTER_MS &&
+      (this.watchId !== null || this.coarseWatchId !== null)) this.restartSources()
     if (idle > STALE_AFTER_MS && !this.staleReported) {
       this.staleReported = true
       this.opts.onError('lost', 'Нет сигнала GPS')
@@ -212,6 +243,10 @@ export class GPSEngine {
     if (this.watchId !== null) {
       try { navigator.geolocation.clearWatch(this.watchId) } catch { /* ignore */ }
       this.watchId = null
+    }
+    if (this.coarseWatchId !== null) {
+      try { navigator.geolocation.clearWatch(this.coarseWatchId) } catch { /* ignore */ }
+      this.coarseWatchId = null
     }
     if (this.telegramPollId !== null) {
       clearInterval(this.telegramPollId)
@@ -228,11 +263,18 @@ export class GPSEngine {
   }
 
   private handleTelegramFix(data: TelegramLocationData): void {
-    this.lastTgFixAt = Date.now()
+    if (!Number.isFinite(data.latitude) || !Number.isFinite(data.longitude) ||
+      Math.abs(data.latitude) > 90 || Math.abs(data.longitude) > 180) return
+    const accuracy = data.horizontal_accuracy ?? 30
+    // Только точный Telegram fix считается подтверждением живого GPS.
+    // Coarse-ответы продолжают обрабатываться, но не отключают browser fallback.
+    if (Number.isFinite(accuracy) && accuracy > 0 && accuracy <= GOOD_ACC_M) {
+      this.lastTgFixAt = Date.now()
+    }
     this.emit({
       latitude: data.latitude,
       longitude: data.longitude,
-      accuracy: data.horizontal_accuracy ?? 30,
+      accuracy,
       heading: data.course ?? null,
       speed: data.speed ?? null,
     })
@@ -253,6 +295,10 @@ export class GPSEngine {
     if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return
     const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
 
+    // Координаты хуже 5 км не считаются живым фиксом: иначе Wi-Fi/OS
+    // мусорный ответ бесконечно сбрасывал watchdog и блокировал fallback.
+    if (accuracy > COARSE_ACC_M) return
+
     const now = Date.now()
     this.lastRawAt = now
     this.staleReported = false
@@ -261,7 +307,6 @@ export class GPSEngine {
     // Точность: раньше любой фикс >100 м резался насовсем — в городе/в
     // помещении позиция так и не появлялась. Теперь неточный фикс принимается,
     // пока точного ещё не было; точные потом уточняют его.
-    if (accuracy > COARSE_ACC_M) return
     if (accuracy > GOOD_ACC_M && now - this.lastGoodAt < GOOD_WINDOW_MS) return
     if (accuracy <= GOOD_ACC_M) this.lastGoodAt = now
 
