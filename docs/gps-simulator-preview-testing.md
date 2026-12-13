@@ -5,7 +5,7 @@ The isolated Cloudflare Pages project is `map-profile-app-lab-preview`.
 ## Preview backend
 
 - Only the Cloudflare **preview** build is connected to Supabase project `map-profile-app-copychatGPT`.
-- Preview build variables: `VITE_USE_SUPABASE=true`, `VITE_STAGING=true`, `VITE_STAGING_CHAT_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`; Node build version is pinned to 22.
+- Preview build variables: `VITE_USE_SUPABASE=true`, `VITE_STAGING=true`, `VITE_STAGING_CHAT_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`; Cloudflare Pages build runtime is pinned to Node.js 22 by the repository-root `.node-version` file.
 - The Pages **production** environment remains `VITE_USE_SUPABASE=false`; production deployments are disabled.
 - The Lab GitHub Pages staging workflow remains in Mock mode and cannot synchronize events between devices. Use only the Cloudflare Preview URL for two-device Telegram tests.
 - The app uses the existing `road_events` table, `create_road_event` RPC and existing `notify-event` Edge Function. Events created in this preview are persistent in the shared test database and may be posted by the configured Telegram bot to the existing group/topics.
