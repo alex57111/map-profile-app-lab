@@ -38,7 +38,12 @@ export class GridIndex<E extends GeoEvent> {
   private where = new Map<string, string>()
   private born = new Map<string, number>()
   private counter = 0
-  constructor(private cellM = 1000, private lat0 = 53) {}
+  private readonly cellM: number
+  private readonly lat0: number
+  constructor(cellM = 1000, lat0 = 53) {
+    this.cellM = cellM
+    this.lat0 = lat0
+  }
   /** Растёт с каждым НОВЫМ id (обновление существующего не считается). */
   get seq() { return this.counter }
   bornSeq(id: string) { return this.born.get(id) ?? 0 }
@@ -95,7 +100,12 @@ export class ProximityEngine<E extends GeoEvent> {
   private last: Fix | null = null
   private rejects = 0
   private fixSeq = 0 // index.seq на момент прошлого обработанного фикса
-  constructor(private index: GridIndex<E>, private cfg: ProximityConfig = DEFAULT_CFG) {}
+  private readonly index: GridIndex<E>
+  private readonly cfg: ProximityConfig
+  constructor(index: GridIndex<E>, cfg: ProximityConfig = DEFAULT_CFG) {
+    this.index = index
+    this.cfg = cfg
+  }
 
   /** После паузы/возврата в приложение: следующий фикс — "первое появление", без алертов. */
   resync() { this.state.clear(); this.last = null; this.rejects = 0 }
