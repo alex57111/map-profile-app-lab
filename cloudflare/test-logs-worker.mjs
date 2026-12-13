@@ -6,6 +6,8 @@ const MAX_BATCH_SIZE = 10
 const MAX_REPORT_ENTRIES = 100
 const MAX_LIST_PAGES = 10
 const MAX_REQUESTS_PER_HOUR = 120
+const REPORT_DISPATCH_KEY = 'dispatch:report'
+const REPORT_DISPATCH_COOLDOWN_SECONDS = 5
 
 const CATEGORIES = new Set(['ui', 'map', 'gps', 'app', 'business', 'error'])
 const DETAIL_KEYS = new Set([
@@ -80,6 +82,36 @@ async function rateLimit(request, env) {
   return true
 }
 
+async function dispatchReport(env) {
+  // Coalesce bursts: one immediate GitHub report run per short window.
+  if (!env.GITHUB_DISPATCH_TOKEN) return false
+  const recent = await env.TEST_LOGS.get(REPORT_DISPATCH_KEY)
+  if (recent) return false
+  await env.TEST_LOGS.put(REPORT_DISPATCH_KEY, new Date().toISOString(), {
+    expirationTtl: REPORT_DISPATCH_COOLDOWN_SECONDS,
+  })
+
+  try {
+    const response = await fetch(
+      'https://api.github.com/repos/alex57111/map-profile-app-lab/actions/workflows/sync-test-logs.yml/dispatches',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          'User-Agent': 'map-profile-test-logs',
+        },
+        body: JSON.stringify({ ref: 'main' }),
+      },
+    )
+    return response.status === 204
+  } catch {
+    return false
+  }
+}
+
 async function ingest(request, env) {
   const origin = request.headers.get('Origin')
   if (origin !== ALLOWED_ORIGIN) return json({ error: 'origin_not_allowed' }, 403)
@@ -115,7 +147,8 @@ async function ingest(request, env) {
     })
   }))
 
-  return json({ accepted: entries.length, receivedAt }, 202, origin)
+  const reportDispatched = await dispatchReport(env)
+  return json({ accepted: entries.length, receivedAt, reportDispatched }, 202, origin)
 }
 
 async function readReport(env) {

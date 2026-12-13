@@ -16,12 +16,10 @@ const STORAGE_KEY = 'map-profile-test-log-v1'
 const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
-const FLUSH_INTERVAL_MS = 15_000
 let memoryEntries: TestLogEntry[] = []
 let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
-let flushTimer: number | undefined
 
 const SAFE_DETAIL_KEYS = new Set([
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
@@ -89,7 +87,8 @@ export function recordTestLog(input: TestLogInput): void {
   persistEntries(STORAGE_KEY, memoryEntries)
   persistEntries(PENDING_KEY, pendingEntries)
   window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
-  if (pendingEntries.length >= BATCH_SIZE) void flushTestLog()
+  // Send every event immediately; do not wait for a batch or timer.
+  void flushTestLog()
 }
 
 export async function flushTestLog(): Promise<void> {
@@ -97,6 +96,7 @@ export async function flushTestLog(): Promise<void> {
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
+  let uploaded = false
   try {
     const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
       method: 'POST',
@@ -111,10 +111,13 @@ export async function flushTestLog(): Promise<void> {
     pendingEntries = pendingEntries.filter((entry) => !sentIds.has(entry.id))
     persistEntries(PENDING_KEY, pendingEntries)
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
+    uploaded = true
   } catch {
-    // Keep the queue for the next retry. A failed upload must not affect the app.
+    // Keep the queue for the next event or a manual retry. Never block app usage.
   } finally {
     flushInProgress = false
+    // Drain events that arrived while the previous request was in flight.
+    if (uploaded && pendingEntries.length > 0) void flushTestLog()
   }
 }
 
@@ -191,7 +194,6 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
-  flushTimer = window.setInterval(() => { void flushTestLog() }, FLUSH_INTERVAL_MS)
   void flushTestLog()
 
   return () => {
@@ -201,6 +203,5 @@ export function initTestLogCapture(): () => void {
     window.removeEventListener('error', onWindowError)
     window.removeEventListener('unhandledrejection', onUnhandledRejection)
     window.removeEventListener('pagehide', onPageHide)
-    if (flushTimer !== undefined) window.clearInterval(flushTimer)
   }
 }
