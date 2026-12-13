@@ -10,6 +10,7 @@ interface Props {
   onCreate: (type: EventType, coords: Coords, options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }) => Promise<void>
   onClose: () => void
   creating: boolean
+  disabled?: boolean
 }
 
 // Все типы кроме speed_zone — обычные точки
@@ -24,12 +25,13 @@ function pointAtDistance(lat: number, lng: number, heading: number, distM: numbe
   return { lat: lat + (dLat * 180) / Math.PI, lng: lng + (dLng * 180) / Math.PI }
 }
 
-export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating }: Props) {
+export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating, disabled = false }: Props) {
   const [speedLimit, setSpeedLimit] = useState(60)
 
   if (!coords) return null
 
   const handleNormal = async (type: EventType) => {
+    if (disabled || creating) return
     await onCreate(type, coords, {
       heading: userHeading, // сохраняем направление водителя
     })
@@ -37,6 +39,7 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
   }
 
   const handleSpeedZone = async () => {
+    if (disabled || creating) return
     // TODO: UI выбора двух точек — пока фиксированная длина 2км по направлению движения
     const heading = userHeading ?? 0
     const endPoint = pointAtDistance(coords.lat, coords.lng, heading, 2000)
@@ -59,16 +62,21 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
           {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
           {userHeading !== undefined && <span style={{ marginLeft: 8, color: COLORS.accent }}>→ {Math.round(userHeading)}°</span>}
         </p>
+        {disabled && (
+          <p role="status" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+            Добавление событий доступно при хорошем GPS-сигнале.
+          </p>
+        )}
 
         {/* Обычные типы событий */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: SPACING.xs, marginBottom: SPACING.md }}>
           {NORMAL_TYPES.map((cfg) => (
-            <button key={cfg.type} disabled={creating} onClick={() => void handleNormal(cfg.type)} style={{
+            <button key={cfg.type} disabled={creating || disabled} onClick={() => void handleNormal(cfg.type)} style={{
               display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
               padding: `${SPACING.sm}px ${SPACING.xs}px`,
               backgroundColor: COLORS.bgElevated,
               border: `1px solid ${COLORS.border}`, borderRadius: RADIUS.md,
-              cursor: creating ? "default" : "pointer", opacity: creating ? 0.6 : 1,
+              cursor: creating || disabled ? "default" : "pointer", opacity: creating || disabled ? 0.4 : 1,
               WebkitTapHighlightColor: "transparent",
             }}>
               <span style={{ fontSize: 24 }}>{cfg.icon}</span>
@@ -100,7 +108,7 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
               }}>{limit}</button>
             ))}
           </div>
-          <button disabled={creating} onClick={() => void handleSpeedZone()} style={{
+          <button disabled={creating || disabled} onClick={() => void handleSpeedZone()} style={{
             width: "100%", padding: "10px", backgroundColor: "#EC4899",
             color: "#fff", border: "none", borderRadius: RADIUS.md,
             fontSize: FONT.sm, fontWeight: 700, cursor: creating ? "default" : "pointer",
