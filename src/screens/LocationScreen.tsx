@@ -345,21 +345,16 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     setAddSheetOpen(false); setPendingCoords(null)
   }, [createEvent])
 
-  const handleVote = useCallback(async (eventId: string, vote: "yes" | "no") => {
+  const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
-    try {
-      await voteOnEvent(eventId, vote)
-      recordTestLog({ category: "business", action: "event_vote_succeeded", screen: "map", details: { target: vote, result: "success" } })
-      // Раньше здесь вручную инкрементился счётчик в selectedEvent — больше
-      // не нужно: selectedEvent теперь деривация от combinedEvents, и как
-      // только useMapEvents перефетчит events по postgres_changes, актуальный
-      // счётчик (или отсутствие события, если оно удалено) подтянется сам.
-    } catch (e) {
-      // useMapEvents.voteOnEvent уже отправляет ошибку в Sentry — здесь только
-      // не даём необработанному rejection всплыть выше молча.
-      recordTestLog({ category: 'business', action: 'event_vote_failed', screen: 'map', details: { target: vote, result: 'error' } })
-      Sentry.captureException(e, { tags: { op: 'handleVote' }, extra: { eventId, vote } })
-    }
+    const accepted = await voteOnEvent(eventId, vote)
+    recordTestLog({
+      category: 'business',
+      action: accepted ? 'event_vote_succeeded' : 'event_vote_failed',
+      screen: 'map',
+      details: { target: vote, result: accepted ? 'success' : 'rate_limited_or_unverified' },
+    })
+    return accepted
   }, [voteOnEvent])
 
   const handleConfirmRelevant = useCallback(async (eventId: string) => {
