@@ -76,6 +76,7 @@ begin
 end;
 $$;
 
+revoke execute on function public.vote_on_event(uuid, boolean) from public, anon;
 grant execute on function public.vote_on_event(uuid, boolean) to authenticated;
 
 -- New result API: status is committed atomically with the action/rate-log update.
@@ -232,6 +233,7 @@ begin
 end;
 $$;
 
+revoke execute on function public.confirm_event_relevant(uuid) from public, anon;
 grant execute on function public.confirm_event_relevant(uuid) to authenticated;
 
 -- New result API: cooldown is a normal result, not a false success or exception.
@@ -300,3 +302,8 @@ $$;
 
 revoke execute on function public.confirm_event_relevant_result(uuid) from public, anon;
 grant execute on function public.confirm_event_relevant_result(uuid) to authenticated;
+
+
+-- The shared auth guard is used by these RPCs; pin its search_path to avoid
+-- caller-controlled schema resolution.
+alter function public.assert_real_user() set search_path = public;
