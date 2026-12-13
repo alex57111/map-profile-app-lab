@@ -16,10 +16,12 @@ const STORAGE_KEY = 'map-profile-test-log-v1'
 const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
+const FLUSH_DELAY_MS = 1000
 let memoryEntries: TestLogEntry[] = []
 let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
+let flushTimer: ReturnType<typeof setTimeout> | undefined
 
 const SAFE_DETAIL_KEYS = new Set([
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
@@ -71,6 +73,20 @@ export function isTestLogTransportConfigured(): boolean {
   return Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)
 }
 
+function scheduleFlush(): void {
+  if (pendingEntries.length >= BATCH_SIZE) {
+    if (flushTimer) clearTimeout(flushTimer)
+    flushTimer = undefined
+    void flushTestLog()
+    return
+  }
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = setTimeout(() => {
+    flushTimer = undefined
+    void flushTestLog()
+  }, FLUSH_DELAY_MS)
+}
+
 export function recordTestLog(input: TestLogInput): void {
   if (typeof window === 'undefined') return
   const safe = safeDetails(input.details)
@@ -87,13 +103,14 @@ export function recordTestLog(input: TestLogInput): void {
   persistEntries(STORAGE_KEY, memoryEntries)
   persistEntries(PENDING_KEY, pendingEntries)
   window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
-  // Send every event immediately; do not wait for a batch or timer.
-  void flushTestLog()
+  scheduleFlush()
 }
 
 export async function flushTestLog(): Promise<void> {
   const endpoint = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = undefined
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
@@ -116,7 +133,7 @@ export async function flushTestLog(): Promise<void> {
     // Keep the queue for the next event or a manual retry. Never block app usage.
   } finally {
     flushInProgress = false
-    // Drain events that arrived while the previous request was in flight.
+    // Drain queued events in bounded batches without creating one request per event.
     if (uploaded && pendingEntries.length > 0) void flushTestLog()
   }
 }
@@ -124,6 +141,8 @@ export async function flushTestLog(): Promise<void> {
 export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = undefined
   try {
     localStorage.removeItem(STORAGE_KEY)
     localStorage.removeItem(PENDING_KEY)
@@ -186,11 +205,15 @@ export function initTestLogCapture(): () => void {
   const onUnhandledRejection = () => {
     recordTestLog({ category: 'error', action: 'unhandled_rejection', screen: location.pathname, details: { errorType: 'promise' } })
   }
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') void flushTestLog()
+  }
   const onPageHide = () => { void flushTestLog() }
 
   document.addEventListener('click', onClick, true)
   document.addEventListener('pointerdown', onPointerDown, true)
   document.addEventListener('pointerup', onPointerUp, true)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
@@ -200,6 +223,7 @@ export function initTestLogCapture(): () => void {
     document.removeEventListener('click', onClick, true)
     document.removeEventListener('pointerdown', onPointerDown, true)
     document.removeEventListener('pointerup', onPointerUp, true)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     window.removeEventListener('error', onWindowError)
     window.removeEventListener('unhandledrejection', onUnhandledRejection)
     window.removeEventListener('pagehide', onPageHide)
