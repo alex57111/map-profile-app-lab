@@ -42,7 +42,7 @@ function isFresh(response) {
   return storedAt > 0 && Date.now() - storedAt < cacheLifetime(response)
 }
 
-async function handleTile(request) {
+async function handleTile(request, event) {
   const cache = await caches.open(CACHE)
   const cached = await cache.match(request.url)
   if (cached && isFresh(cached)) return cached
@@ -58,7 +58,7 @@ async function handleTile(request) {
         statusText: response.statusText,
         headers,
       })
-      cache.put(request.url, stored).then(() => trim(cache)).catch(() => {})
+      event.waitUntil(cache.put(request.url, stored).then(() => trim(cache)).catch(() => {}))
     }
     return response
   } catch (error) {
@@ -73,5 +73,5 @@ self.addEventListener('fetch', (event) => {
   let url
   try { url = new URL(request.url) } catch { return }
   if (!TILE_HOST.test(url.hostname) || !url.pathname.endsWith('.png')) return
-  event.respondWith(handleTile(request).catch(() => fetch(request)))
+  event.respondWith(handleTile(request, event).catch(() => fetch(request)))
 })
