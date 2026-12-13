@@ -263,6 +263,8 @@ export class GPSEngine {
   }
 
   private handleTelegramFix(data: TelegramLocationData): void {
+    if (!Number.isFinite(data.latitude) || !Number.isFinite(data.longitude) ||
+      Math.abs(data.latitude) > 90 || Math.abs(data.longitude) > 180) return
     const accuracy = data.horizontal_accuracy ?? 30
     // Только точный Telegram fix считается подтверждением живого GPS.
     // Coarse-ответы продолжают обрабатываться, но не отключают browser fallback.
