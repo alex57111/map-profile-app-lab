@@ -102,7 +102,7 @@ export const mockEventsAdapter: EventsAdapter = {
     return event
   },
 
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<void> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
     await delay(150)
     const stored = localStorage.getItem("mock_user_profile")
     const userId = stored ? JSON.parse(stored).id : "anon"
@@ -120,7 +120,7 @@ export const mockEventsAdapter: EventsAdapter = {
     })
 
     if (decision.recordRateLimit) voteRateLog.set(userId, decision.nextRateTimestamps)
-    if (decision.status === "rate_limited" || decision.status === "duplicate") return
+    if (decision.status === "rate_limited" || decision.status === "duplicate") return false
     if (decision.status === "too_many") {
       throw new Error("Too many votes, try again later")
     }
@@ -129,21 +129,23 @@ export const mockEventsAdapter: EventsAdapter = {
     // does not decrement the previous counter.
     userVotes.set(eventId, vote)
     const ev = eventsStore.find((e) => e.id === eventId)
-    if (!ev) return
+    if (!ev) return false
 
     applyMockVoteToEvent(ev, vote, isAdmin, now)
     notifySubscribers()
+    return true
   },
 
-  async confirmEventRelevant(eventId: string): Promise<void> {
+  async confirmEventRelevant(eventId: string): Promise<boolean> {
     await delay(150)
     const ev = eventsStore.find((e) => e.id === eventId)
-    if (!ev) return
+    if (!ev) return false
     const cfg = EVENT_TYPE_CONFIG[ev.type]
     ev.expiresAt = cfg.ttlMins === null ? null : new Date(Date.now() + cfg.ttlMins * 60_000).toISOString()
     ev.updatedAt = new Date().toISOString()
     ev.negativeStreak = 0
     notifySubscribers()
+    return true
   },
 
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
