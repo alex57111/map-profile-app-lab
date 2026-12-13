@@ -148,7 +148,6 @@ export function useGPS(): GPSState & {
 
   const setSimulationPosition = useCallback((coords: Coords) => {
     if (!simulatedRef.current) return
-    const previous = simulatedPositionRef.current
     const now = Date.now()
     const accuracy = simulationQualityRef.current === 'good' ? 8 : simulationQualityRef.current === 'poor' ? 100 : 1_000
     const next: GPSPosition = {
@@ -167,7 +166,6 @@ export function useGPS(): GPSState & {
       lastFixAt: now,
       lastAccuracy: accuracy,
     }))
-    void previous
   }, [])
 
   const setSimulationQuality = useCallback((quality: SimulationQuality) => {
