@@ -18,13 +18,15 @@ export function useMapEvents(_bounds: MapBounds | null) {
 
   // Realtime — доставка изменений с минимальной задержкой. После собственных
   // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
-  const refreshEvents = useCallback(async (reason: string) => {
+  const refreshEvents = useCallback(async (reason: string): Promise<RoadEvent[] | null> => {
     try {
       const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
       setEvents(fresh)
       recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
+      return fresh
     } catch (e) {
       Sentry.captureException(e, { tags: { op: 'useMapEvents.refreshEvents', reason } })
+      return null
     }
   }, [eventsAdapter])
 
@@ -60,20 +62,35 @@ export function useMapEvents(_bounds: MapBounds | null) {
     }
   }, [eventsAdapter, authStatus, refreshEvents])
 
-  const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<void> => {
+  const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<boolean> => {
     try {
+      const before = events.find((event) => event.id === eventId)
       await eventsAdapter.voteOnEvent(eventId, vote)
-      await refreshEvents('afterVote')
-      // Два «нет» подряд переводят событие в expired — синхронизируем Telegram.
+      const fresh = await refreshEvents('afterVote')
+      if (!fresh) return false
+
+      const after = fresh.find((event) => event.id === eventId)
+      if (before && after) {
+        const previousCount = vote === 'yes' ? before.positiveVotes : before.negativeVotes
+        const currentCount = vote === 'yes' ? after.positiveVotes : after.negativeVotes
+        // vote_on_event may silently ignore a duplicate/rate-limited request.
+        // Verify persisted counters before the UI reports that the vote counted.
+        if (currentCount <= previousCount) {
+          recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
+          return false
+        }
+      }
+
       syncEventPosts()
+      return true
     } catch (e) {
       Sentry.captureException(e, {
         tags: { op: 'useMapEvents.voteOnEvent' },
         extra: { eventId, vote },
       })
-      throw e
+      return false
     }
-  }, [eventsAdapter, refreshEvents])
+  }, [events, eventsAdapter, refreshEvents])
 
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
   const confirmEventRelevant = useCallback(async (eventId: string): Promise<void> => {
