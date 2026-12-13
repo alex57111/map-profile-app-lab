@@ -536,7 +536,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
       {/* Кнопка GPS/recenter возвращена (заход 31) — затемняется без тапа
           30 сек, как и раньше (заход 27). */}
-      <LocationAccessBanner />
+
 
       {gps.simulated && (
         <div
@@ -658,7 +658,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       <button
         type="button"
         onClick={handleGpsSimulationToggle}
-        aria-label={gps.simulated ? "Выключить GPS Simulator" : "Включить GPS Simulator"}
+        aria-label={gps.simulated ? "Открыть панель GPS Simulator" : "Включить GPS Simulator"}
         style={{
           position: "fixed", right: 12,
           bottom: "calc(56px + env(safe-area-inset-bottom, 0px) + 140px)",
