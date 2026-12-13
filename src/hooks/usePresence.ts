@@ -64,7 +64,13 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
       if (reporting) return
       reporting = true
       report(p.lat, p.lng, p.heading, p.speed)
-        .then(() => { hasReported = true })
+        .then(() => {
+          if (stopped || document.visibilityState !== 'visible') {
+            removeRemote().catch(() => { /* TTL remains the fallback */ })
+          } else {
+            hasReported = true
+          }
+        })
         .catch((e) => reportError(e, suspended ? 'usePresence.reportTest' : 'usePresence.report'))
         .finally(() => { reporting = false })
     }
