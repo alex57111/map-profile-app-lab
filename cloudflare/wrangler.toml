@@ -1,0 +1,8 @@
+name = "map-profile-test-logs"
+main = "test-logs-worker.mjs"
+compatibility_date = "2026-12-13"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "TEST_LOGS"
+id = "68e4d14547014d8db83c756c4cb74b0f"
