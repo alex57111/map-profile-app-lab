@@ -18,7 +18,6 @@ import { NavigationPanel } from "../components/map/NavigationPanel"
 import { CitySelectAlert } from "../components/map/CitySelectAlert"
 import { HomeScreenGate } from "../components/map/HomeScreenGate"
 import { LocationAccessBanner } from "../components/map/LocationAccessBanner"
-import { NoGpsHint } from "../components/map/NoGpsHint"
 import { fetchIpLocation } from "../lib/ipLocation"
 import { useIdleTimer } from "../hooks/useIdleTimer"
 import { COLORS, TAB_HEIGHT } from "../components/ui/tokens"
@@ -64,6 +63,7 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
   useEffect(() => {
@@ -170,7 +170,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
   // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
   // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  const proximity = useProximityAlerts(gps.position, combinedEvents)
+  const proximity = useProximityAlerts(gps.position, combinedEvents, gps.simulated)
   const legacy = useEventsAhead(gps.position, proximity.failed ? combinedEvents : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
   const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
@@ -270,14 +270,6 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gateState])
 
-  // Подсказка «нажмите на карту» — когда GPS не определился (>8 с без позиции).
-  const [noGpsHint, setNoGpsHint] = useState(false)
-  useEffect(() => {
-    if (gateState !== 'granted' || gps.position || gps.simulated) { setNoGpsHint(false); return }
-    const id = setTimeout(() => setNoGpsHint(true), 8_000)
-    return () => clearTimeout(id)
-  }, [gateState, gps.position, gps.simulated])
-
   const handleMapClick = useCallback((lat: number, lng: number) => {
     if (selectedEvent || selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
@@ -295,16 +287,22 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
   const handleGpsSimulationToggle = useCallback(() => {
     if (gps.simulated) {
-      gps.disableSimulation()
-      setAutoCenter(true)
+      setSimulatorPanel('open')
       return
     }
     gps.enableSimulation(mapCenterRef.current)
+    setSimulatorPanel('open')
     setAutoCenter(false)
     setAddSheetOpen(false)
     setPendingCoords(null)
     setSelectedEventId(null)
-  }, [gps.simulated, gps.disableSimulation, gps.enableSimulation])
+  }, [gps.simulated, gps.enableSimulation])
+
+  const handleGpsSimulationStop = useCallback(() => {
+    gps.disableSimulation()
+    setSimulatorPanel('closed')
+    setAutoCenter(true)
+  }, [gps.disableSimulation])
 
   const handleEventClick = useCallback((ev: RoadEvent) => {
     if (selecting) return
@@ -494,7 +492,6 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
 
       <LocationAccessBanner />
-      {noGpsHint && authStatus === 'authenticated' && !addSheetOpen && <NoGpsHint />}
 
       {homePromptOpen && <HomeScreenGate onAllow={handleHomeAllow} onDeny={handleHomeDeny} />}
 
@@ -539,38 +536,6 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
       {/* Кнопка GPS/recenter возвращена (заход 31) — затемняется без тапа
           30 сек, как и раньше (заход 27). */}
-      {!gps.simulated && (!gps.position || gps.status !== "active") && (
-        <div style={{
-          position: "fixed", left: 12, right: 12,
-          top: "calc(env(safe-area-inset-top, 0px) + 132px)",
-          zIndex: 2400, display: "flex", alignItems: "center", gap: 10,
-          padding: "10px 12px", borderRadius: 12,
-          background: "rgba(15,15,15,0.94)", color: "#fff",
-          border: "1px solid rgba(234,179,8,0.65)",
-          boxShadow: "0 3px 12px rgba(0,0,0,0.35)", fontSize: 12,
-        }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 800, color: "#FACC15", marginBottom: 3 }}>
-              GPS: {gps.status.toUpperCase()}
-            </div>
-            <div style={{ color: "#D4D4D4", lineHeight: 1.35 }}>
-              {!trackLocation
-                ? "Автотрекинг выключен в настройках. Можно запустить GPS вручную."
-                : gps.error || "Ожидаем координаты. Проверьте разрешение геолокации на устройстве."}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => { gps.stop(); gps.start() }}
-            style={{
-              flexShrink: 0, minHeight: 38, padding: "0 12px", borderRadius: 9,
-              border: 0, background: "#F97316", color: "#111",
-              fontSize: 12, fontWeight: 800,
-            }}
-          >ПОВТОРИТЬ GPS</button>
-        </div>
-      )}
-
       <LocationAccessBanner />
 
       {gps.simulated && (
@@ -592,7 +557,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         </div>
       )}
 
-      {gps.simulated && (
+      {gps.simulated && simulatorPanel === 'open' && (
         <div style={{
           position: "fixed", right: 12,
           bottom: "calc(56px + env(safe-area-inset-bottom, 0px) + 184px)",
@@ -603,8 +568,24 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
           backdropFilter: "blur(8px)", fontSize: 12,
         }}>
-          <div style={{ fontWeight: 800, color: "#FCA5A5", marginBottom: 8 }}>
-            GPS TEST · {gps.simulationQuality.toUpperCase()}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+            <div style={{ fontWeight: 800, color: "#FCA5A5" }}>
+              GPS TEST · {gps.simulationQuality.toUpperCase()}
+            </div>
+            <div style={{ display: "flex", gap: 4 }}>
+              <button
+                type="button"
+                aria-label="Свернуть GPS Simulator"
+                onClick={() => setSimulatorPanel('minimized')}
+                style={{ width: 28, height: 28, padding: 0, border: 0, borderRadius: 7, background: "transparent", color: "#fff", fontSize: 20, lineHeight: 1 }}
+              >−</button>
+              <button
+                type="button"
+                aria-label="Закрыть панель GPS Simulator"
+                onClick={() => setSimulatorPanel('closed')}
+                style={{ width: 28, height: 28, padding: 0, border: 0, borderRadius: 7, background: "transparent", color: "#fff", fontSize: 18, lineHeight: 1 }}
+              >×</button>
+            </div>
           </div>
           <div style={{ display: "flex", gap: 5, marginBottom: 10 }}>
             {(["good", "poor", "none"] as const).map((quality) => (
@@ -647,11 +628,32 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
               style={{ padding: "6px 10px", borderRadius: 7, border: 0, background: "#333", color: "#fff" }}
             >↷</button>
           </div>
-          <div style={{ marginTop: 8, color: "#FCA5A5", lineHeight: 1.35 }}>
-            Перемещайте карту: GPS следует за центром. Presence приостановлен. События, созданные в этом режиме, сохраняются в общей БД и могут попасть в Telegram-группу.
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8, gap: 8 }}>
+            <span style={{ color: "#D4D4D4", fontSize: 11 }}>Перетаскивайте карту для перемещения тестовой позиции.</span>
+            <button
+              type="button"
+              onClick={handleGpsSimulationStop}
+              style={{ flexShrink: 0, padding: "6px 9px", borderRadius: 7, border: "1px solid #FCA5A5", background: "#7F1D1D", color: "#fff", fontWeight: 800, fontSize: 10 }}
+            >GPS OFF</button>
           </div>
         </div>
       )}
+
+      {gps.simulated && simulatorPanel === 'minimized' && (
+        <button
+          type="button"
+          aria-label="Развернуть GPS Simulator"
+          onClick={() => setSimulatorPanel('open')}
+          style={{
+            position: "fixed", right: 12,
+            bottom: "calc(56px + env(safe-area-inset-bottom, 0px) + 184px)",
+            width: 28, height: 28, padding: 0, zIndex: 2500,
+            border: 0, borderRadius: 7, background: "transparent",
+            color: "#fff", fontSize: 20, lineHeight: 1, opacity: 0.45,
+          }}
+        >−</button>
+      )}
+
 
       <button
         type="button"
@@ -667,17 +669,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           color: "#fff", fontSize: 12, fontWeight: 800, letterSpacing: 0.3,
           boxShadow: "0 2px 8px rgba(0,0,0,0.35)", backdropFilter: "blur(6px)",
         }}
-      >{gps.simulated ? "GPS OFF" : "GPS TEST"}</button>
-
-      {import.meta.env.VITE_USE_SUPABASE !== "true" && (
-        <div style={{
-          position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + 12px)",
-          right: 12, zIndex: 2300, padding: "6px 9px",
-          borderRadius: 8, background: "rgba(120,53,15,0.94)",
-          color: "#FFEDD5", border: "1px solid rgba(251,146,60,0.65)",
-          fontSize: 10, fontWeight: 800, pointerEvents: "none",
-        }}>EVENTS: LOCAL MOCK · БЕЗ СИНХРОНИЗАЦИИ</div>
-      )}
+      >{gps.simulated ? "GPS TEST · ON" : "GPS TEST"}</button>
 
       <div style={{ opacity: idle ? 0.25 : 1, transition: "opacity 0.5s ease" }}>
         <RecenterButton active={autoCenter} onRecenter={handleRecenter} />
