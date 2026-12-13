@@ -28,6 +28,7 @@ export function useGPS(): GPSState & {
   const [simulationSpeedKmh, setSimulationSpeedKmh] = useState(0)
   const [simulationHeading, setSimulationHeadingState] = useState(0)
   const engineRef = useRef<GPSEngine | null>(null)
+  const engineGenerationRef = useRef(0)
   const mountedRef = useRef(true)
   const simulatedRef = useRef(false)
   const resumeRealGpsRef = useRef(false)
@@ -44,20 +45,21 @@ export function useGPS(): GPSState & {
 
   const start = useCallback(() => {
     if (engineRef.current || simulatedRef.current) return
+    const generation = ++engineGenerationRef.current
     setState((s) => ({ ...s, status: 'acquiring', error: null, startedAt: Date.now() }))
     engineRef.current = new GPSEngine({
       onPosition: (pos: GPSPosition) => {
-        if (!mountedRef.current || simulatedRef.current) return
+        if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
         saveLastFix(pos.lat, pos.lng)
         setState((s) => ({ ...s, position: pos, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
       onHeartbeat: ({ at, accuracy }) => {
-        if (!mountedRef.current || simulatedRef.current || at - hbStateAt.current < 3_000) return
+        if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current || at - hbStateAt.current < 3_000) return
         hbStateAt.current = at
         setState((s) => ({ ...s, lastFixAt: at, lastAccuracy: accuracy }))
       },
       onError: (status, msg, code) => {
-        if (!mountedRef.current || simulatedRef.current) return
+        if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
         setState((s) => ({ ...s, status, error: msg }))
         if (status !== 'lost') {
           Sentry.captureMessage(`GPS error: ${msg}`, {
@@ -73,6 +75,7 @@ export function useGPS(): GPSState & {
   }, [])
 
   const stop = useCallback(() => {
+    engineGenerationRef.current += 1
     engineRef.current?.stop()
     engineRef.current = null
     simulatedRef.current = false
@@ -86,6 +89,8 @@ export function useGPS(): GPSState & {
 
   const enableSimulation = useCallback((initialPosition: Coords) => {
     resumeRealGpsRef.current = engineRef.current !== null
+    simulatedRef.current = true
+    engineGenerationRef.current += 1
     engineRef.current?.stop()
     engineRef.current = null
     const now = Date.now()
@@ -96,7 +101,6 @@ export function useGPS(): GPSState & {
       accuracy: 8,
       timestamp: now,
     }
-    simulatedRef.current = true
     simulatedPositionRef.current = position
     simulationQualityRef.current = 'good'
     simulationSpeedRef.current = 0
