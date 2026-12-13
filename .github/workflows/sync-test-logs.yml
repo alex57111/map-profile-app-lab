@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sync-staging-test-logs
@@ -28,14 +28,10 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
         run: node scripts/sync-test-logs.mjs
-      - name: Commit changed test log
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet -- test-logs/latest.json; then
-            echo "Test log is unchanged."
-          else
-            git add test-logs/latest.json
-            git commit -m "test-logs: sync latest staging session"
-            git push
-          fi
+      - name: Upload report to GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-test-logs
+          path: test-logs/latest.json
+          if-no-files-found: error
+          retention-days: 7
