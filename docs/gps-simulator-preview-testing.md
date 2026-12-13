@@ -21,7 +21,7 @@ The isolated Cloudflare Pages project is `map-profile-app-lab-preview`.
 5. Confirm the event appears on device B without refreshing.
 6. Confirm the Telegram post appears in the configured group/topic.
 7. Vote or confirm from device B and verify the change appears on device A.
-8. Enable GPS Simulator and verify its screen-fixed arrow, simulated position, quality, speed and heading. Event creation/voting and remote presence must remain blocked during simulation.
+8. Enable GPS Simulator and verify its screen-fixed arrow, simulated position, quality, speed, heading and proximity alerts. Create/vote on a deliberate test event; remote presence must remain blocked during simulation.
 9. Turn GPS Simulator off and verify the real GPS source resumes.
 
 ## Isolation boundary
