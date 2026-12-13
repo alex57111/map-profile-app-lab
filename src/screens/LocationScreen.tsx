@@ -64,6 +64,10 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const gpsRef = useRef(gps)
+  gpsRef.current = gps
+  const authStatusRef = useRef(authStatus)
+  authStatusRef.current = authStatus
   const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
@@ -323,7 +327,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
-    if (!canCreateEvent) {
+    const hasGoodGps = () => authStatusRef.current === 'authenticated' && canCreateManualEvent(gpsRef.current, Date.now())
+    if (!hasGoodGps()) {
       recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_not_good' } })
       return
     }
@@ -331,6 +336,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
       const snapped = await snapToRoad(coords)
+      if (!hasGoodGps()) {
+        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
+        return
+      }
       const at = snapped ?? coords
       await createEvent({
         type, lat: at.lat, lng: at.lng,
@@ -349,7 +358,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
-  }, [canCreateEvent, createEvent])
+  }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
