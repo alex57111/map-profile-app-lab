@@ -20,8 +20,8 @@ The isolated Cloudflare Pages project is `map-profile-app-lab-preview`.
 4. Confirm the event appears on device B without refreshing.
 5. Confirm the Telegram post appears in the configured group/topic.
 6. Vote or confirm from device B and verify the change appears on device A.
-7. A repeated vote by the same user is rate-limited for 30 seconds. The UI reports if a vote was not applied.
-8. To test event removal, submit two accepted negative votes for the event with at least 30 seconds between votes. Verify the event disappears from both maps and its Telegram post is removed.
+7. A user can vote only once per event direction; repeated attempts are rejected. A 30-second per-user rate limit also applies across events. The UI reports if a vote was not applied.
+8. To test event removal, submit accepted negative votes from two different authenticated Telegram users. One user cannot cast the same event vote twice. An admin negative vote expires the event immediately. Verify the event disappears from both maps and its Telegram post is removed.
 9. Enable GPS Simulator and verify its screen-fixed arrow, simulated position, quality, speed, heading and proximity alerts.
 10. Turn GPS Simulator off and verify the real GPS source resumes.
 
