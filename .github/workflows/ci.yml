@@ -39,22 +39,29 @@ jobs:
       - run: deno test --no-check --node-modules-dir=none supabase/functions/notify-event/format_test.ts
 
   dependency-fix-preview:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/gps-simulator-quality-cycle' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate non-breaking audited lockfile
+      - name: Apply non-breaking dependency security fixes
         run: |
           npm install --package-lock-only --ignore-scripts @supabase/supabase-js@2.120.0 vite@5.4.21
           npm audit fix --ignore-scripts || true
           npm audit --json > "$RUNNER_TEMP/npm-audit-after.json" || true
-          node -e "const a=require(process.env.RUNNER_TEMP + '/npm-audit-after.json'); console.log('After audit:', JSON.stringify(a.metadata?.vulnerabilities ?? {}))"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dependency-fix-preview
-          path: |
-            package.json
-            package-lock.json
+          node -e "const a=require(process.env.RUNNER_TEMP + '/npm-audit-after.json'); console.log('After audit:', JSON.stringify(a.metadata?.vulnerabilities ?? {})); for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({package:name,severity:v.severity,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==='string'?x:{title:x.title,url:x.url})}))"
+      - name: Commit updated dependency lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- package.json package-lock.json; then
+            git add package.json package-lock.json
+            git commit -m "fix: patch vulnerable dependency versions"
+            git push origin "HEAD:${{ github.head_ref }}"
+          fi
