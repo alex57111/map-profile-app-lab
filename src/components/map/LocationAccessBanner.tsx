@@ -20,8 +20,8 @@ export function LocationAccessBanner() {
     // Telegram Desktop does not provide device location. Mobile location services
     // must be enabled at the OS level before the bot permission can work.
     text = onMobile
-      ? 'Службы геолокации на устройстве недоступны. Включите геолокацию в настройках телефона.'
-      : 'Telegram на компьютере не передаёт геолокацию. Для GPS откройте приложение с телефона; здесь события можно смотреть и ставить вручную, нажимая на карту.'
+      ? 'Проверьте настройки телефона: включите службы геолокации, точную геолокацию и Wi-Fi.'
+      : 'Telegram на компьютере не передаёт геолокацию. Для GPS откройте приложение с телефона.'
   } else if (!a.granted) {
     // Show the permission action even before the first request. LocationManager
     // does not grant access just because the app's own "Allow" screen was accepted.
@@ -50,12 +50,9 @@ export function LocationAccessBanner() {
             WebkitTapHighlightColor: 'transparent',
           }}
         >
-          Открыть настройки
+          Разрешить геолокацию
         </button>
       )}
-      <div style={{ color: COLORS.textSecond, fontSize: FONT.xs }}>
-        диагностика: платформа={platform} init={String(a.inited)} доступно={String(a.available)} спрашивали={String(a.requested)} разрешено={String(a.granted)}
-      </div>
     </div>
   )
 }
