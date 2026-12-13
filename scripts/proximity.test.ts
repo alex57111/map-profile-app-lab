@@ -28,7 +28,7 @@ crossingIndex.upsert(event)
 const crossingEngine = new ProximityEngine(crossingIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
 assert.equal(crossingEngine.update({ ...nearFix, lng: 0.0015 }).length, 0)
 assert.equal(
-  crossingEngine.update({ ...nearFix, lng: 0.0005, ts: 2_000 }).length,
+  crossingEngine.update({ ...nearFix, lng: 0.0005, ts: 4_000 }).length,
   1,
   'approaching from outside the radius triggers an alert',
 )
