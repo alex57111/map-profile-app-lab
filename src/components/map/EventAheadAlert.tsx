@@ -194,7 +194,7 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
 
           {voteError && (
             <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
-              Голос не принят. Повторите через 30 секунд или проверьте соединение.
+              Голос не принят: возможно, он уже учтён или действует ограничение частоты.
             </div>
           )}
 
