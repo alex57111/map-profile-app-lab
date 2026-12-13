@@ -43,14 +43,18 @@ test('health endpoint is available without credentials', async () => {
 
 test('ingest accepts a valid batch from the staging origin and filters unknown fields', async () => {
   const bindings = env()
+  const backgroundTasks = []
+  const executionContext = { waitUntil(promise) { backgroundTasks.push(promise) } }
   const response = await worker.fetch(new Request('https://worker.test/ingest', {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ schemaVersion: 1, entries: [validEntry] }),
-  }), bindings)
+  }), bindings, executionContext)
 
   assert.equal(response.status, 202)
   assert.equal((await response.json()).accepted, 1)
+  assert.equal(backgroundTasks.length, 1)
+  await Promise.all(backgroundTasks)
   const reportResponse = await worker.fetch(new Request('https://worker.test/report', {
     headers: { Authorization: 'Bearer test-report-token' },
   }), bindings)
