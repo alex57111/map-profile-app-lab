@@ -51,15 +51,26 @@ export const supabaseEventsAdapter: EventsAdapter = {
     if (error || !data) throw new Error(String(error?.message ?? "Create event failed"))
     return toEvent(data)
   },
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<void> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
+    // The RPC raises a typed Postgres exception for duplicates/cooldowns.
+    // A successful RPC means this transaction committed the vote.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error } = await (db as any).rpc("vote_on_event", { p_event_id: eventId, p_vote: vote === "yes" })
-    if (error) throw new Error(String(error.message))
+    if (error) {
+      if (error.code === "P0001" || error.code === "P0002") return false
+      throw new Error(String(error.message))
+    }
+    return true
   },
-  async confirmEventRelevant(eventId: string): Promise<void> {
+  async confirmEventRelevant(eventId: string): Promise<boolean> {
+    // The RPC raises P0001 during the user's confirmation cooldown.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (db as any).rpc("confirm_event_relevant", { p_event_id: eventId })
-    if (error) throw new Error(String(error.message))
+    const { data, error } = await (db as any).rpc("confirm_event_relevant", { p_event_id: eventId })
+    if (error) {
+      if (error.code === "P0001" || error.code === "P0002") return false
+      throw new Error(String(error.message))
+    }
+    return Boolean(data?.id)
   },
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
     // v2.51: вместо полного рефетча таблицы на каждое изменение клиент держит Map строк и применяет к ней
