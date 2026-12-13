@@ -163,7 +163,11 @@ export function LeafletMap({
     // Единый хост без a/b/c — так требует политика тайлов OSM (заход 41); HTTP/2 и
     // кэш по Cache-Control обеспечивает сам браузер.
     const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: MAP_MAX_ZOOM, attribution: "© OpenStreetMap",
+      maxZoom: MAP_MAX_ZOOM,
+      attribution: "© OpenStreetMap",
+      keepBuffer: 3,
+      updateWhenIdle: true,
+      updateWhenZooming: false,
     }).addTo(map)
     // Пилот собственных тайлов (Орёл): внутри покрытия файла — PMTiles, снаружи — OSM.
     // Без VITE_PMTILES_URL или при любой ошибке загрузки поведение прежнее.
