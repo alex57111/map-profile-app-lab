@@ -56,7 +56,7 @@ async function main() {
     latestSourceEvent: sourceEvents.sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp))).at(-1) ?? null,
     entries: boundedEntries,
   }
-  const serialized = JSON.stringify(payload, null, 2) + '\\n'
+  const serialized = JSON.stringify(payload, null, 2) + '\n'
 
   let previous = ''
   if (existsSync(outputPath)) previous = readFileSync(outputPath, 'utf8')
