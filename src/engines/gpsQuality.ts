@@ -29,3 +29,9 @@ export function gpsQuality(gps: GPSState, now: number): GpsQuality {
   }
   return q
 }
+
+
+/** Manual event creation is allowed only with a fresh, accurate GPS fix. */
+export function canCreateManualEvent(gps: GPSState, now: number): boolean {
+  return gps.position !== null && gpsQuality(gps, now) === 'good'
+}
