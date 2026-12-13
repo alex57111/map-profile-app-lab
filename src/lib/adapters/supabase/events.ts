@@ -1,6 +1,7 @@
 
 import { db, supabase } from "../../supabase"
 import { Sentry } from "../../sentry"
+import { recordTestLog } from "../../testLog"
 import type { EventsAdapter } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { applyChange, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
@@ -66,7 +67,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
     // глобальный (маршрут и оповещения впереди используют события вне экрана) — фильтра по bounds нет.
     const PAGE = 1000          // PostgREST по умолчанию отдаёт максимум 1000 строк — грузим страницами
     const MAX_PAGES = 10
-    const RESYNC_MS = 5 * 60_000
+    const RESYNC_MS = 2 * 60_000
     const PURGE_MS = 60_000
     const VISIBLE_RESYNC_MIN_MS = 30_000
     let rows = new Map<string, EventRow>()
@@ -74,6 +75,9 @@ export const supabaseEventsAdapter: EventsAdapter = {
     let fetching = false
     let buffer: RtPayload[] = []   // изменения, пришедшие во время загрузки — применим поверх свежего снимка
     let broken = false
+    let hasSubscribed = false
+    let resyncPending = false
+    let pendingReason = "queuedResync"
     let lastSync = 0
 
     const emit = () => { if (!disposed) onUpdate(Array.from(rows.values()).map(toEvent)) }
@@ -96,7 +100,8 @@ export const supabaseEventsAdapter: EventsAdapter = {
     }
 
     async function resync(op: string): Promise<void> {
-      if (disposed || fetching) return
+      if (disposed) return
+      if (fetching) { resyncPending = true; pendingReason = op; return }
       fetching = true
       buffer = []
       lastSync = Date.now()
@@ -107,7 +112,15 @@ export const supabaseEventsAdapter: EventsAdapter = {
         for (const p of buffer) applyChange(fresh, p, now)
         rows = fresh
         emit()
-      } finally { fetching = false; buffer = [] }
+      } finally {
+        fetching = false
+        buffer = []
+        if (resyncPending && !disposed) {
+          const nextOp = pendingReason
+          resyncPending = false
+          void resync(nextOp)
+        }
+      }
     }
 
     const channel = supabase.channel("public:road_events")
@@ -119,8 +132,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
           if (applyChange(rows, p, Date.now())) emit()
         })
       .subscribe((status, err) => {
-        // Ошибки самого realtime-канала (CHANNEL_ERROR/TIMED_OUT) не ловятся
-        // обычным try/catch вокруг подписки — нужен колбэк .subscribe().
+        recordTestLog({ category: "business", action: "events_realtime_status", details: { status } })
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           broken = true
           Sentry.captureException(err ?? new Error(`road_events channel status: ${status}`), {
@@ -128,9 +140,13 @@ export const supabaseEventsAdapter: EventsAdapter = {
           })
         } else if (status === "CLOSED") {
           broken = true
-        } else if (status === "SUBSCRIBED" && broken) {
+        } else if (status === "SUBSCRIBED") {
+          // Всегда делаем snapshot после первого SUBSCRIBED и после каждого
+          // reconnect: initial HTTP snapshot мог завершиться до подключения WS.
+          const needsResync = !hasSubscribed || broken
+          hasSubscribed = true
           broken = false
-          void resync("reconnectFetch") // пока канал был оборван, изменения могли пройти мимо
+          if (needsResync) void resync("subscribedSnapshot")
         }
       })
 
