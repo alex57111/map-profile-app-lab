@@ -127,7 +127,7 @@ export class ProximityEngine<E extends GeoEvent> {
     return angleDiff(bearingDeg(f.lat, f.lng, e.lat, e.lng), f.heading) <= this.cfg.fovDeg ? 'ahead' : 'near'
   }
 
-  update(f: Fix): Hit<E>[] {
+  update(f: Fix, options: { triggerOnFirstFix?: boolean } = {}): Hit<E>[] {
     const mode = this.accept(f)
     if (mode === 'reject') return []
     const { radiusM: R, hysteresisM: H } = this.cfg
@@ -143,8 +143,15 @@ export class ProximityEngine<E extends GeoEvent> {
           // подходом извне: дальше сработает проверка пересечения.
           s = { armed: true, prevD: R + H + 1 }
           this.state.set(event.id, s)
+        } else if (options.triggerOnFirstFix && d <= R) {
+          // GPS Simulator должен проверять и уже находящиеся рядом события:
+          // это тестовая позиция, а не восстановление реального GPS-трека.
+          s = { armed: false, prevD: d }
+          this.state.set(event.id, s)
+          const dir = this.direction(f, event)
+          if (dir) hits.push({ event, distanceM: d, dir })
         } else {
-          // Старт внутри R или событие только что появилось — молча.
+          // В обычном режиме старт внутри R или новое событие рядом — молча.
           this.state.set(event.id, { armed: d > R, prevD: d })
           continue
         }
