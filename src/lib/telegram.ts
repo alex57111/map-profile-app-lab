@@ -101,6 +101,9 @@ export function initTelegramWebApp(): void {
     wa.disableVerticalSwipes?.()
     // Убирает шапку Telegram (Bot API 8.0+); в старых клиентах — no-op.
     wa.requestFullscreen?.()
+    // Подготавливаем LocationManager заранее: openSettings() затем вызывается
+    // непосредственно из пользовательского нажатия в LocationPermissionGate.
+    initTelegramLocationManager()
   } catch {
     // защитный catch — на случай неполной реализации API в нестандартном клиенте
   }
@@ -131,6 +134,11 @@ function ensureLocationManagerInited(): Promise<void> {
     })
   }
   return locationManagerInitPromise
+}
+
+/** Инициализирует Telegram LocationManager заранее, не запрашивая доступ. */
+export function initTelegramLocationManager(): void {
+  void ensureLocationManagerInited()
 }
 
 /**
@@ -179,7 +187,9 @@ export function getTelegramLocationAccess(): TelegramLocationAccess | null {
 /** Открывает настройки доступа бота к геолокации. Только из обработчика тапа. */
 export function openTelegramLocationSettings(): void {
   try {
-    getTelegramWebApp()?.LocationManager?.openSettings()
+    const manager = getTelegramWebApp()?.LocationManager
+    if (!manager?.isInited) return
+    manager.openSettings()
   } catch {
     // нестандартный клиент — игнорируем
   }
