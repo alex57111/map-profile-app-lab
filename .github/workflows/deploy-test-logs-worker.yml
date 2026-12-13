@@ -22,7 +22,7 @@ jobs:
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          accountId: "7363bf49717c7b2dece1ca910ae07271"
           command: deploy --config cloudflare/wrangler.toml
       - name: Verify Worker health endpoint
         run: curl --fail --silent --show-error https://map-profile-test-logs.avan77333.workers.dev/health
