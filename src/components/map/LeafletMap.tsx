@@ -100,6 +100,7 @@ interface Props {
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
   autoCenter: boolean
   simulationMode?: boolean
+  simulationFollow?: boolean
   simulationHeading?: number
   routes?: Route[]
   activeRoute?: Route | null
@@ -117,7 +118,7 @@ const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
   position, events, onlineUsers, osmCameras = [],
-  autoCenter, simulationMode = false, simulationHeading = 0, routes, activeRoute, destination, selecting,
+  autoCenter, simulationMode = false, simulationFollow = false, simulationHeading = 0, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -242,13 +243,16 @@ export function LeafletMap({
 
   // Позиция пользователя
   useEffect(() => {
+    const map = mapRef.current
     if (simulationMode) {
       ownMarkerRef.current?.remove()
       ownMarkerRef.current = null
       prevPosRef.current = null
+      if (map && simulationFollow && position) {
+        map.panTo([position.lat, position.lng], { animate: false })
+      }
       return
     }
-    const map = mapRef.current
     if (!map || !position) return
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
@@ -295,7 +299,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position, simulationMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, simulationMode, simulationFollow]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {
