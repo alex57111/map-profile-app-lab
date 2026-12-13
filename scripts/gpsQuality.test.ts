@@ -10,9 +10,10 @@ const t = (n: string, f: () => void) => tests.push([n, f])
 const NOW = 1_000_000
 const st = (p: Partial<GPSState>): GPSState => ({ position: null, status: 'active', error: null, ...p })
 
-t('denied и idle — всегда none', () => {
-  assert.equal(gpsQuality(st({ status: 'denied', lastFixAt: NOW }), NOW), 'none')
-  assert.equal(gpsQuality(st({ status: 'idle', lastFixAt: NOW }), NOW), 'none')
+t('denied, idle, lost и error — всегда none', () => {
+  for (const status of ['denied', 'idle', 'lost', 'error'] as const) {
+    assert.equal(gpsQuality(st({ status, lastFixAt: NOW }), NOW), 'none', status)
+  }
 })
 t('поиск первого фикса: до 15 с — poor, дольше — none', () => {
   assert.equal(gpsQuality(st({ status: 'acquiring', startedAt: NOW - 5_000 }), NOW), 'poor')
