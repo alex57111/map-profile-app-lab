@@ -174,6 +174,7 @@ begin
 end;
 $$;
 
+revoke execute on function public.vote_on_event_result(uuid, boolean) from public, anon;
 grant execute on function public.vote_on_event_result(uuid, boolean) to authenticated;
 
 -- Keep legacy confirm_event_relevant(uuid) behavior unchanged.
@@ -297,4 +298,5 @@ begin
 end;
 $$;
 
+revoke execute on function public.confirm_event_relevant_result(uuid) from public, anon;
 grant execute on function public.confirm_event_relevant_result(uuid) to authenticated;
