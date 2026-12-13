@@ -445,24 +445,7 @@ export function LeafletMap({
   return (
     <>
       <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" } as CSSProperties} />
-      {simulationMode && (
-        <div
-          aria-label="Симулируемая позиция"
-          style={{
-            position: "absolute", left: "50%", top: "50%",
-            transform: "translate(-50%, -50%)", width: OWN_ARROW_SIZE,
-            height: OWN_ARROW_SIZE, zIndex: 1_100, pointerEvents: "none",
-            filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.65))",
-          }}
-        >
-          <svg width={OWN_ARROW_SIZE} height={OWN_ARROW_SIZE} viewBox="0 0 40 40">
-            <g transform={`rotate(${simulationHeading}, 20, 20)`}>
-              <polygon points="20,4 28,32 20,26 12,32" fill="#EF4444" stroke="white" strokeWidth="1.5" />
-            </g>
-            <circle cx="20" cy="20" r="5" fill="#EF4444" stroke="white" strokeWidth="2" />
-          </svg>
-        </div>
-      )}
+}
     </>
   )
 }
