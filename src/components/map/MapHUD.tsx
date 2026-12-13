@@ -9,7 +9,7 @@ import { gpsQuality, type GpsQuality } from '../../engines/gpsQuality'
 
 // Заход 53: onlineCount — число пользователей онлайн; передаётся только админу
 // (у остальных undefined/null — счётчик не показывается).
-interface Props { gps: GPSState; counts: EventCounts | null; onlineCount?: number | null }
+interface Props { gps: GPSState; counts: EventCounts | null; onlineCount?: number | null; onGpsRetry?: () => void }
 
 // Заход 46: цвет всей плашки = качество связи GPS (gpsQuality): зелёный —
 // уверенная, жёлтый — плохая, красный — нет связи / очень плохая (+ надпись).
@@ -31,7 +31,7 @@ type Dock = 'left' | 'right' | null
 interface HudPlace { x: number; y: number; dock: Dock }
 let hudPlace: HudPlace | null = null // null = стандартное место: вверху по центру
 
-export function MapHUD({ gps, counts, onlineCount }: Props) {
+export function MapHUD({ gps, counts, onlineCount, onGpsRetry }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [place, setPlaceState] = useState<HudPlace | null>(hudPlace)
   const setPlace = (p: HudPlace | null) => { hudPlace = p; setPlaceState(p) }
@@ -112,7 +112,21 @@ export function MapHUD({ gps, counts, onlineCount }: Props) {
         </Fragment>
       ))}
       {typeof onlineCount === 'number' && <span title="Пользователи онлайн">👥 {onlineCount}</span>}
-      {quality === 'none' && <span style={{ fontWeight: 800 }}>нет связи</span>}
+      {quality === 'none' && (
+        <>
+          <span style={{ fontWeight: 800 }}>нет связи</span>
+          {onGpsRetry && (
+            <button
+              type="button"
+              aria-label="Повторно запустить GPS"
+              title="Повторно запустить GPS"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); onGpsRetry() }}
+              style={{ width: 24, height: 24, padding: 0, border: "1px solid rgba(0,0,0,0.25)", borderRadius: 6, background: "rgba(255,255,255,0.5)", color: "#111", fontSize: 16, fontWeight: 800 }}
+            >↻</button>
+          )}
+        </>
+      )}
     </div>
   )
 }
