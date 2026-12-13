@@ -35,7 +35,7 @@ import { useAverageSpeedZone } from "../hooks/useAverageSpeedZone"
 import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
-import { gpsQuality } from "../engines/gpsQuality"
+import { canCreateManualEvent } from "../engines/gpsQuality"
 import { useOsmCameras } from "../hooks/useOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
@@ -64,7 +64,7 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
-  const canCreateEvent = authStatus === 'authenticated' && gps.position !== null && gpsQuality(gps, Date.now()) === 'good'
+  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
