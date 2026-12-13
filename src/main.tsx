@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { initSentry, Sentry } from './lib/sentry'
 import { initTelegramWebApp } from './lib/telegram'
-import { initTestLogCapture } from './lib/testLog'
+import { initTestLogCapture, recordTestLog } from './lib/testLog'
 
 // Инициализация Sentry — до рендера App, п.3.2 BLOKNOTERROR.md ТЗ
 initSentry()
@@ -14,7 +14,14 @@ initSentry()
 initTelegramWebApp()
 
 // Диагностический сбор действий включён только в staging; production не затрагивается.
-if (import.meta.env.VITE_STAGING === 'true') initTestLogCapture()
+if (import.meta.env.VITE_STAGING === 'true') {
+  initTestLogCapture()
+  recordTestLog({
+    category: 'app',
+    action: 'backend_mode',
+    details: { source: import.meta.env.VITE_USE_SUPABASE === 'true' ? 'supabase' : 'mock' },
+  })
+}
 
 // Кэш просмотренных тайлов карты (public/sw.js). Ошибка регистрации не критична.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
