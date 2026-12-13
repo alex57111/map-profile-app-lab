@@ -16,6 +16,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Dependency audit diagnostic
+        run: |
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
+          node -e "const a=require(process.env.RUNNER_TEMP + '/npm-audit.json'); console.log('Audit totals:', JSON.stringify(a.metadata?.vulnerabilities ?? {})); for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({package:name,severity:v.severity,direct:v.isDirect,fixAvailable:v.fixAvailable,via:v.via.map(x=>typeof x==='string'?x:{title:x.title,url:x.url,range:x.range})}))"
       # verify = tsc --noEmit + тесты + vite build (build типы НЕ проверяет — поэтому tsc внутри verify).
       # Единая команда: локально, у агента и в CI проверяется одно и то же.
       - run: npm run verify
