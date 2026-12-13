@@ -101,7 +101,6 @@ interface Props {
   autoCenter: boolean
   simulationMode?: boolean
   simulationFollow?: boolean
-  simulationHeading?: number
   routes?: Route[]
   activeRoute?: Route | null
   destination?: Coords | null
@@ -118,7 +117,7 @@ const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
   position, events, onlineUsers, osmCameras = [],
-  autoCenter, simulationMode = false, simulationFollow = false, simulationHeading = 0, routes, activeRoute, destination, selecting,
+  autoCenter, simulationMode = false, simulationFollow = false, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
