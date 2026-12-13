@@ -3,7 +3,7 @@ import type { OnlineUser } from '../types/user'
 import type { GPSPosition } from '../types/geo'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
-import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers } from '../lib/presenceApi'
+import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers, reportTestPresence, removeTestPresenceRemote, fetchTestOnlineUsers } from '../lib/presenceApi'
 
 // Заход 53: настоящее присутствие вместо захардкоженных mock-пользователей.
 // - Все: пока Карта открыта и приложение видно — раз в REPORT_MS шлют свою позицию.
@@ -45,21 +45,29 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
   // Отправка своей позиции.
   useEffect(() => {
     if (!PRESENCE_ENABLED || !authenticated) return
-    // В режиме GPS Simulator нельзя публиковать ни тестовую, ни последнюю
-    // реальную позицию. Очистка предыдущего presence выполняется при смене
-    // suspended и при размонтировании карты.
-    if (suspended) {
-      removePresenceRemote().catch(() => { /* серверный TTL остаётся страховкой */ })
-      return
-    }
+    // Real GPS writes only to user_presence. Simulator writes only to the
+    // isolated test_user_presence table; switching modes clears the previous one.
     let stopped = false
+    let hasReported = false
+    let reporting = false
+    const report = suspended ? reportTestPresence : reportPresence
+    const removeRemote = suspended ? removeTestPresenceRemote : removePresenceRemote
+    const remove = () => {
+      if (!hasReported) return
+      hasReported = false
+      removeRemote().catch(() => { /* server TTL remains a safety net */ })
+    }
     const tick = () => {
       const p = posRef.current
-      if (stopped || document.visibilityState !== 'visible' || !p) return
-      if (Date.now() - p.timestamp > MAX_FIX_AGE_MS) return
-      reportPresence(p.lat, p.lng, p.heading, p.speed).catch((e) => reportError(e, 'usePresence.report'))
+      if (stopped || document.visibilityState !== 'visible') return
+      if (!p || Date.now() - p.timestamp > MAX_FIX_AGE_MS) { remove(); return }
+      if (reporting) return
+      reporting = true
+      report(p.lat, p.lng, p.heading, p.speed)
+        .then(() => { hasReported = true })
+        .catch((e) => reportError(e, suspended ? 'usePresence.reportTest' : 'usePresence.report'))
+        .finally(() => { reporting = false })
     }
-    const remove = () => { removePresenceRemote().catch(() => { /* сервер всё равно протухнет за 30 с */ }) }
     const onVisibility = () => { if (document.visibilityState === 'hidden') remove(); else tick() }
     tick()
     const id = setInterval(tick, REPORT_MS)
@@ -81,7 +89,8 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     let stopped = false
     const poll = () => {
       if (stopped || document.visibilityState !== 'visible') return
-      fetchOnlineUsers().then((rows) => {
+      const fetchUsers = suspended ? fetchTestOnlineUsers : fetchOnlineUsers
+      fetchUsers().then((rows) => {
         if (stopped) return
         setOnlineUsers(rows.filter((r) => !r.isSelf).map((r) => r.user))
         setOnlineCount(rows.length)
@@ -90,7 +99,7 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     poll()
     const id = setInterval(poll, POLL_MS)
     return () => { stopped = true; clearInterval(id); setOnlineUsers(NO_USERS); setOnlineCount(null) }
-  }, [authenticated, admin])
+  }, [authenticated, admin, suspended])
 
   const removePresence = async () => { try { await removePresenceRemote() } catch { /* ignore */ } }
   return { onlineUsers, onlineCount, removePresence }
