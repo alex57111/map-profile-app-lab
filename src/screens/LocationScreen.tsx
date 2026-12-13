@@ -44,7 +44,7 @@ import type { Coords } from "../types/geo"
 import type { AuthState } from "../types/user"
 import { Sentry } from "../lib/sentry"
 import { recordTestLog } from "../lib/testLog"
-import { isInsideTelegram, getTelegramWebApp, checkHomeScreenStatus, addToHomeScreen } from "../lib/telegram"
+import { isInsideTelegram, getTelegramWebApp, checkHomeScreenStatus, addToHomeScreen, getTelegramLocationAccess, openTelegramLocationSettings } from "../lib/telegram"
 
 const DEFAULT_CENTER: Coords = { lat: 55.7558, lng: 37.6176 }
 const NO_EVENTS: RoadEvent[] = []
@@ -135,7 +135,16 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gateState, trackLocation])
 
-  const handleAllowLocation = useCallback(() => { sessionLocationGate = 'granted'; setGateState('granted') }, [])
+  const handleAllowLocation = useCallback(() => {
+    // Нативный Telegram permission должен запрашиваться непосредственно из tap-handler.
+    // Это отдельное разрешение бота, не системный GPS-тумблер телефона.
+    const access = getTelegramLocationAccess()
+    if (access && !access.granted && access.available) openTelegramLocationSettings()
+    // Запускаем GPS в том же пользовательском жесте — важно для WebView permission prompts.
+    gps.start()
+    sessionLocationGate = 'granted'
+    setGateState('granted')
+  }, [gps.start])
   const handleDenyLocation = useCallback(() => {
     setGateState('denied')
     try {
@@ -270,12 +279,12 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [gateState, gps.position, gps.simulated])
 
   const handleMapClick = useCallback((lat: number, lng: number) => {
-    if (gps.simulated || selectedEvent || selecting) return
+    if (selectedEvent || selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
     setPendingCoords({ lat, lng })
     setAddSheetOpen(true)
     setAutoCenter(false)
-  }, [gps.simulated, selectedEvent, selecting, authStatus])
+  }, [selectedEvent, selecting, authStatus])
 
   const handleMapMove = useCallback((center: Coords) => {
     mapCenterRef.current = center
@@ -307,7 +316,6 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
-    if (gps.simulated) return
     recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
@@ -330,10 +338,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
-  }, [createEvent, gps.simulated])
+  }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no") => {
-    if (gps.simulated) return
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
     try {
       await voteOnEvent(eventId, vote)
@@ -348,10 +355,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       recordTestLog({ category: 'business', action: 'event_vote_failed', screen: 'map', details: { target: vote, result: 'error' } })
       Sentry.captureException(e, { tags: { op: 'handleVote' }, extra: { eventId, vote } })
     }
-  }, [voteOnEvent, gps.simulated])
+  }, [voteOnEvent])
 
   const handleConfirmRelevant = useCallback(async (eventId: string) => {
-    if (gps.simulated) return
     try {
       await confirmEventRelevant(eventId)
     } catch (e) {
@@ -359,16 +365,16 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       // здесь только не даём необработанному rejection всплыть выше молча.
       Sentry.captureException(e, { tags: { op: 'handleConfirmRelevant' }, extra: { eventId } })
     }
-  }, [confirmEventRelevant, gps.simulated])
+  }, [confirmEventRelevant])
 
   const handleFABPress = useCallback(() => {
-    if (gps.simulated || selecting) return
+    if (selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
     const center = gps.position
       ? { lat: gps.position.lat, lng: gps.position.lng }
       : mapCenterRef.current
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [gps.position, gps.simulated, selecting, authStatus])
+  }, [gps.position, selecting, authStatus])
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
@@ -642,7 +648,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
             >↷</button>
           </div>
           <div style={{ marginTop: 8, color: "#FCA5A5", lineHeight: 1.35 }}>
-            Перемещайте карту: GPS следует за центром. Presence, события и голоса заблокированы; OSM/OSRM-запросы используют тестовые координаты.
+            Перемещайте карту: GPS следует за центром. Presence приостановлен. События, созданные в этом режиме, сохраняются в общей БД и могут попасть в Telegram-группу.
           </div>
         </div>
       )}
