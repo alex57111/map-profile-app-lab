@@ -139,12 +139,19 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     // Нативный Telegram permission должен запрашиваться непосредственно из tap-handler.
     // Это отдельное разрешение бота, не системный GPS-тумблер телефона.
     const access = getTelegramLocationAccess()
-    if (access && !access.granted && access.available) openTelegramLocationSettings()
+    if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
     // Запускаем GPS в том же пользовательском жесте — важно для WebView permission prompts.
     gps.start()
     sessionLocationGate = 'granted'
     setGateState('granted')
   }, [gps.start])
+  const handleGpsRetry = useCallback(() => {
+    const access = getTelegramLocationAccess()
+    if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
+    gps.stop()
+    gps.start()
+  }, [gps.stop, gps.start])
+
   const handleDenyLocation = useCallback(() => {
     setGateState('denied')
     try {
@@ -505,7 +512,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       {!alertVisible && !activeRoute && !selecting && (
-        <MapHUD gps={gps} counts={eventCounts} onlineCount={onlineCount} />
+        <MapHUD gps={gps} counts={eventCounts} onlineCount={onlineCount} onGpsRetry={!gps.simulated ? handleGpsRetry : undefined} />
       )}
 
       {speedKmh > 2 && !alertVisible && (
