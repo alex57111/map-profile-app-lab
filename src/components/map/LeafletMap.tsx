@@ -164,7 +164,7 @@ export function LeafletMap({
     // кэш по Cache-Control обеспечивает сам браузер.
     const osmLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: MAP_MAX_ZOOM,
-      attribution: "© OpenStreetMap",
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
       keepBuffer: 3,
       updateWhenIdle: true,
       updateWhenZooming: false,
