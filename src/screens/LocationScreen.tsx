@@ -153,7 +153,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [zoom, setZoom] = useState(14)
 
   const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
-  const { onlineUsers, onlineCount } = usePresence(gps.position)
+  const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = [...events, ...osmZones]
   // Оповещения о событиях (заход 37). Основной — новый модуль
@@ -264,24 +264,38 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // Подсказка «нажмите на карту» — когда GPS не определился (>8 с без позиции).
   const [noGpsHint, setNoGpsHint] = useState(false)
   useEffect(() => {
-    if (gateState !== 'granted' || gps.position) { setNoGpsHint(false); return }
+    if (gateState !== 'granted' || gps.position || gps.simulated) { setNoGpsHint(false); return }
     const id = setTimeout(() => setNoGpsHint(true), 8_000)
     return () => clearTimeout(id)
-  }, [gateState, gps.position])
+  }, [gateState, gps.position, gps.simulated])
 
   const handleMapClick = useCallback((lat: number, lng: number) => {
-    if (selectedEvent || selecting) return
+    if (gps.simulated || selectedEvent || selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
     setPendingCoords({ lat, lng })
     setAddSheetOpen(true)
     setAutoCenter(false)
-  }, [selectedEvent, selecting, authStatus])
+  }, [gps.simulated, selectedEvent, selecting, authStatus])
 
   const handleMapMove = useCallback((center: Coords) => {
     mapCenterRef.current = center
     setMapCenter(center)
     setAutoCenter(false)
-  }, [])
+    if (gps.simulated) gps.setSimulationPosition(center)
+  }, [gps.simulated, gps.setSimulationPosition])
+
+  const handleGpsSimulationToggle = useCallback(() => {
+    if (gps.simulated) {
+      gps.disableSimulation()
+      setAutoCenter(true)
+      return
+    }
+    gps.enableSimulation(mapCenterRef.current)
+    setAutoCenter(false)
+    setAddSheetOpen(false)
+    setPendingCoords(null)
+    setSelectedEventId(null)
+  }, [gps.simulated, gps.disableSimulation, gps.enableSimulation])
 
   const handleEventClick = useCallback((ev: RoadEvent) => {
     if (selecting) return
@@ -293,6 +307,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
+    if (gps.simulated) return
     recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
@@ -315,9 +330,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
-  }, [createEvent])
+  }, [createEvent, gps.simulated])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no") => {
+    if (gps.simulated) return
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
     try {
       await voteOnEvent(eventId, vote)
@@ -332,9 +348,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       recordTestLog({ category: 'business', action: 'event_vote_failed', screen: 'map', details: { target: vote, result: 'error' } })
       Sentry.captureException(e, { tags: { op: 'handleVote' }, extra: { eventId, vote } })
     }
-  }, [voteOnEvent])
+  }, [voteOnEvent, gps.simulated])
 
   const handleConfirmRelevant = useCallback(async (eventId: string) => {
+    if (gps.simulated) return
     try {
       await confirmEventRelevant(eventId)
     } catch (e) {
@@ -342,16 +359,16 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       // здесь только не даём необработанному rejection всплыть выше молча.
       Sentry.captureException(e, { tags: { op: 'handleConfirmRelevant' }, extra: { eventId } })
     }
-  }, [confirmEventRelevant])
+  }, [confirmEventRelevant, gps.simulated])
 
   const handleFABPress = useCallback(() => {
-    if (selecting) return
+    if (gps.simulated || selecting) return
     if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
     const center = gps.position
       ? { lat: gps.position.lat, lng: gps.position.lng }
       : mapCenterRef.current
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [gps.position, selecting, authStatus])
+  }, [gps.position, gps.simulated, selecting, authStatus])
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
@@ -362,8 +379,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       autoZoom.markProgrammatic()
       map.setView([gps.position.lat, gps.position.lng], z, { animate: true, duration: 0.6 })
     }
-    setAutoCenter(true)
-  }, [gps.position])
+    setAutoCenter(!gps.simulated)
+  }, [gps.position, gps.simulated])
 
   // Авто-возврат камеры на позицию — как в навигаторе (заход 31,
   // AGENT_LOG.md): если пользователь увёл карту вручную (autoCenter стал
@@ -372,7 +389,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // форма создания события или карточка события — не дёргаем карту.
   const idleForRecenter = useIdleTimer(5_000)
   useEffect(() => {
-    if (!idleForRecenter) return
+    if (!idleForRecenter || gps.simulated) return
     if (autoCenter) return
     if (addSheetOpen || selectedEventId) return
     handleRecenter()
@@ -427,6 +444,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     <div style={wrapStyle}>
       <LeafletMap
         position={gps.position}
+        simulationMode={gps.simulated}
+        simulationHeading={gps.simulationHeading}
         events={combinedEvents}
         onlineUsers={onlineUsers}
         osmCameras={osmCameras}
@@ -514,6 +533,79 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
       {/* Кнопка GPS/recenter возвращена (заход 31) — затемняется без тапа
           30 сек, как и раньше (заход 27). */}
+      {gps.simulated && (
+        <div style={{
+          position: "absolute", right: 12, bottom: 195, width: 232,
+          padding: 12, borderRadius: 14, zIndex: 520,
+          background: "rgba(15,15,15,0.94)", color: "#fff",
+          border: "1px solid rgba(239,68,68,0.65)",
+          boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
+          backdropFilter: "blur(8px)", fontSize: 12,
+        }}>
+          <div style={{ fontWeight: 800, color: "#FCA5A5", marginBottom: 8 }}>
+            GPS TEST · {gps.simulationQuality.toUpperCase()}
+          </div>
+          <div style={{ display: "flex", gap: 5, marginBottom: 10 }}>
+            {(["good", "poor", "none"] as const).map((quality) => (
+              <button
+                key={quality}
+                onClick={() => gps.setSimulationQuality(quality)}
+                style={{
+                  flex: 1, padding: "6px 3px", borderRadius: 7,
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  background: gps.simulationQuality === quality ? "#B91C1C" : "#333",
+                  color: "#fff", fontSize: 11, fontWeight: 700,
+                }}
+              >{quality.toUpperCase()}</button>
+            ))}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+            <span>Скорость</span><strong>{Math.round(gps.simulationSpeedKmh)} км/ч</strong>
+          </div>
+          <input
+            aria-label="Скорость GPS Simulator"
+            type="range" min="0" max="160" step="5"
+            value={gps.simulationSpeedKmh}
+            onChange={(event) => gps.setSimulationSpeed(Number(event.target.value))}
+            style={{ width: "100%", margin: "2px 0 8px", accentColor: "#EF4444" }}
+          />
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+            <button
+              onClick={() => gps.setSimulationSpeed(0)}
+              style={{ flex: 1, padding: "6px 8px", borderRadius: 7, border: 0, background: "#444", color: "#fff", fontWeight: 700 }}
+            >СТОП</button>
+            <button
+              onClick={() => gps.setSimulationHeading(gps.simulationHeading - 45)}
+              aria-label="Повернуть курс влево"
+              style={{ padding: "6px 10px", borderRadius: 7, border: 0, background: "#333", color: "#fff" }}
+            >↶</button>
+            <span style={{ minWidth: 42, textAlign: "center" }}>{Math.round(gps.simulationHeading)}°</span>
+            <button
+              onClick={() => gps.setSimulationHeading(gps.simulationHeading + 45)}
+              aria-label="Повернуть курс вправо"
+              style={{ padding: "6px 10px", borderRadius: 7, border: 0, background: "#333", color: "#fff" }}
+            >↷</button>
+          </div>
+          <div style={{ marginTop: 8, color: "#FCA5A5", lineHeight: 1.35 }}>
+            Перемещайте карту: координаты GPS следуют за её центром. Серверные операции отключены.
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={handleGpsSimulationToggle}
+        aria-label={gps.simulated ? "Выключить GPS Simulator" : "Включить GPS Simulator"}
+        style={{
+          position: "absolute", right: 12, bottom: 140, zIndex: 530,
+          minWidth: 104, height: 38, padding: "0 12px",
+          borderRadius: 20, border: gps.simulated ? "1px solid #FCA5A5" : "1px solid rgba(255,255,255,0.25)",
+          background: gps.simulated ? "rgba(185,28,28,0.95)" : "rgba(26,26,26,0.88)",
+          color: "#fff", fontSize: 12, fontWeight: 800, letterSpacing: 0.3,
+          boxShadow: "0 2px 8px rgba(0,0,0,0.35)", backdropFilter: "blur(6px)",
+        }}
+      >{gps.simulated ? "GPS OFF" : "GPS TEST"}</button>
+
       <div style={{ opacity: idle ? 0.25 : 1, transition: "opacity 0.5s ease" }}>
         <RecenterButton active={autoCenter} onRecenter={handleRecenter} />
       </div>
