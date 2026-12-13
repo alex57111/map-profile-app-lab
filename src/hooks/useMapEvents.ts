@@ -15,12 +15,16 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const [events, setEvents] = useState<RoadEvent[]>([])
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
+  const eventRevisionRef = useRef(0)
 
   // Realtime — доставка изменений с минимальной задержкой. После собственных
   // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
   const refreshEvents = useCallback(async (reason: string): Promise<RoadEvent[] | null> => {
     try {
+      const revisionAtStart = eventRevisionRef.current
       const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
+      // A newer Realtime update wins over a snapshot that started earlier.
+      if (revisionAtStart !== eventRevisionRef.current) return fresh
       setEvents(fresh)
       recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
       return fresh
@@ -34,6 +38,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
     const unsub = eventsAdapter.subscribeToEvents((all) => {
+      eventRevisionRef.current += 1
       setEvents(all)
     })
     unsubRef.current = unsub
