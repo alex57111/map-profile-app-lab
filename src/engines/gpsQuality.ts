@@ -14,7 +14,7 @@ const rank: Record<GpsQuality, number> = { good: 0, poor: 1, none: 2 }
 const worst = (a: GpsQuality, b: GpsQuality): GpsQuality => (rank[a] >= rank[b] ? a : b)
 
 export function gpsQuality(gps: GPSState, now: number): GpsQuality {
-  if (gps.status === 'denied' || gps.status === 'idle') return 'none'
+  if (gps.status === 'denied' || gps.status === 'idle' || gps.status === 'lost' || gps.status === 'error') return 'none'
   const at = gps.lastFixAt
   if (at === undefined) {
     // Фиксов ещё не было: ищем (жёлтый), а если долго — нет связи.
