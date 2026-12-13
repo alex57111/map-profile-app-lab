@@ -35,7 +35,7 @@ import { useAverageSpeedZone } from "../hooks/useAverageSpeedZone"
 import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
-import { canCreateManualEvent } from "../engines/gpsQuality"
+import { canCreateManualEvent, gpsQuality } from "../engines/gpsQuality"
 import { useOsmCameras } from "../hooks/useOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
@@ -68,6 +68,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
   authStatusRef.current = authStatus
+  const currentGpsQuality = gpsQuality(gps, Date.now())
   const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
@@ -175,7 +176,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [zoom, setZoom] = useState(14)
 
   const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
-  const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated)
+  const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = [...events, ...osmZones]
   // Оповещения о событиях (заход 37). Основной — новый модуль
