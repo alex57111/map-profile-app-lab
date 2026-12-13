@@ -99,6 +99,8 @@ interface Props {
   onlineUsers: OnlineUser[]
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
   autoCenter: boolean
+  simulationMode?: boolean
+  simulationHeading?: number
   routes?: Route[]
   activeRoute?: Route | null
   destination?: Coords | null
@@ -115,7 +117,7 @@ const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
   position, events, onlineUsers, osmCameras = [],
-  autoCenter, routes, activeRoute, destination, selecting,
+  autoCenter, simulationMode = false, simulationHeading = 0, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -240,6 +242,12 @@ export function LeafletMap({
 
   // Позиция пользователя
   useEffect(() => {
+    if (simulationMode) {
+      ownMarkerRef.current?.remove()
+      ownMarkerRef.current = null
+      prevPosRef.current = null
+      return
+    }
     const map = mapRef.current
     if (!map || !position) return
     const latlng = L.latLng(position.lat, position.lng)
@@ -287,7 +295,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, simulationMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {
@@ -430,7 +438,29 @@ export function LeafletMap({
     }
   }, [onlineUsers]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" } as CSSProperties} />
+  return (
+    <>
+      <div ref={containerRef} style={{ width: "100%", height: "100%", position: "relative" } as CSSProperties} />
+      {simulationMode && (
+        <div
+          aria-label="Симулируемая позиция"
+          style={{
+            position: "absolute", left: "50%", top: "50%",
+            transform: "translate(-50%, -50%)", width: OWN_ARROW_SIZE,
+            height: OWN_ARROW_SIZE, zIndex: 1_100, pointerEvents: "none",
+            filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.65))",
+          }}
+        >
+          <svg width={OWN_ARROW_SIZE} height={OWN_ARROW_SIZE} viewBox="0 0 40 40">
+            <g transform={`rotate(${simulationHeading}, 20, 20)`}>
+              <polygon points="20,4 28,32 20,26 12,32" fill="#EF4444" stroke="white" strokeWidth="1.5" />
+            </g>
+            <circle cx="20" cy="20" r="5" fill="#EF4444" stroke="white" strokeWidth="2" />
+          </svg>
+        </div>
+      )}
+    </>
+  )
 }
 
 export function RecenterButton({ onRecenter, active }: { onRecenter: () => void; active: boolean }) {
