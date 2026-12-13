@@ -1,12 +1,11 @@
-// Downloads staging test-log batches from Sentry into a bounded GitHub artifact.
+// Downloads staging test-log batches from Sentry into a bounded GitHub Actions artifact.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 
 const { SENTRY_API_TOKEN, SENTRY_ORG, SENTRY_PROJECT } = process.env
 const outputPath = new URL('../test-logs/latest.json', import.meta.url)
 
 if (!SENTRY_API_TOKEN || !SENTRY_ORG || !SENTRY_PROJECT) {
-  console.log('[sync-test-logs] Sentry API secrets are not configured; skipping.')
-  process.exit(0)
+  throw new Error('Missing SENTRY_API_TOKEN, SENTRY_ORG or SENTRY_PROJECT GitHub Actions secret.')
 }
 
 const endpoint = new URL(`https://sentry.io/api/0/projects/${encodeURIComponent(SENTRY_ORG)}/${encodeURIComponent(SENTRY_PROJECT)}/events/`)
@@ -57,18 +56,19 @@ async function main() {
     latestSourceEvent: sourceEvents.sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp))).at(-1) ?? null,
     entries: boundedEntries,
   }
-  const serialized = JSON.stringify(payload, null, 2) + '\n'
+  const serialized = JSON.stringify(payload, null, 2) + '\\n'
 
   let previous = ''
   if (existsSync(outputPath)) previous = readFileSync(outputPath, 'utf8')
-  if (previous === serialized) {
-    console.log(`[sync-test-logs] No changes; ${boundedEntries.length} entries already synced.`)
-    return
+  if (previous !== serialized) {
+    mkdirSync(new URL('../test-logs/', import.meta.url), { recursive: true })
+    writeFileSync(outputPath, serialized, 'utf8')
   }
 
-  mkdirSync(new URL('../test-logs/', import.meta.url), { recursive: true })
-  writeFileSync(outputPath, serialized, 'utf8')
-  console.log(`[sync-test-logs] Synced ${boundedEntries.length} entries from ${sourceEvents.length} Sentry batches.`)
+  console.log('[sync-test-logs] REPORT_JSON_BEGIN')
+  console.log(serialized)
+  console.log('[sync-test-logs] REPORT_JSON_END')
+  console.log(`[sync-test-logs] ${boundedEntries.length} entries from ${sourceEvents.length} Sentry batches.`)
 }
 
 main().catch((error) => {
