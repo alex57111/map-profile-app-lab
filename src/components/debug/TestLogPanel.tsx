@@ -51,8 +51,8 @@ export function TestLogPanel() {
           </div>
           <div style={{ fontSize: 11, marginBottom: 10, color: configured ? '#86efac' : '#fca5a5' }}>
             {configured
-              ? pending > 0 ? `Ожидает отправки: ${pending}` : 'Передача в Sentry включена'
-              : 'Передача не настроена: нужен Sentry DSN'}
+              ? pending > 0 ? `Ожидает отправки: ${pending}` : 'Cloudflare Worker подключён'
+              : 'Передача не настроена: нужен адрес Worker'}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <button type="button" data-test-log-ignore onClick={() => void flushTestLog()} style={buttonStyle}>Отправить сейчас</button>
