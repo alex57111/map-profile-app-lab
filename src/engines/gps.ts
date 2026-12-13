@@ -1,5 +1,6 @@
 import type { GPSPosition, GPSStatus } from '../types/geo'
 import { isInsideTelegram, hasTelegramLocationManager, getTelegramLocation, getTelegramWebApp, type TelegramLocationData } from '../lib/telegram'
+import { selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -100,6 +101,8 @@ export class GPSEngine {
   private lastRestartAt = 0
   private staleReported = false
   private inTelegram = false
+  private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null }>>()
+  private selectedSource: string | null = null
   private readonly opts: Required<GPSEngineOptions>
 
   constructor(opts: GPSEngineOptions) {
@@ -137,6 +140,8 @@ export class GPSEngine {
   }
 
   private resetFilters(): void {
+    this.sourceCandidates.clear()
+    this.selectedSource = null
     this.kalman = null
     this.jumpRejects = 0
     this.lastEmitTime = 0
@@ -180,7 +185,7 @@ export class GPSEngine {
     if (this.coarseWatchId === null) {
       try {
         this.coarseWatchId = geo.watchPosition(
-          (raw) => this.handleRaw(raw),
+          (raw) => this.handleRaw(raw, 'browser-coarse'),
           (err) => this.handleGeoError(err),
           { enableHighAccuracy: false, maximumAge: 15_000, timeout: 20_000 },
         )
@@ -194,7 +199,7 @@ export class GPSEngine {
     if (this.watchId === null) {
       try {
         this.watchId = geo.watchPosition(
-          (raw) => this.handleRaw(raw),
+          (raw) => this.handleRaw(raw, 'browser-high'),
           (err) => this.handleGeoError(err),
           { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
         )
@@ -277,38 +282,62 @@ export class GPSEngine {
       accuracy,
       heading: data.course ?? null,
       speed: data.speed ?? null,
-    })
+    }, 'telegram')
   }
 
-  private handleRaw(raw: GeolocationPosition): void {
+  private handleRaw(raw: GeolocationPosition, source: 'browser-coarse' | 'browser-high'): void {
     const { latitude, longitude, accuracy, heading, speed } = raw.coords
-    this.emit({ latitude, longitude, accuracy, heading, speed })
+    this.emit({ latitude, longitude, accuracy, heading, speed }, source)
   }
 
   private emit(fix: {
     latitude: number; longitude: number; accuracy: number
     heading: number | null; speed: number | null
-  }): void {
+  }, source: string): void {
     const { latitude, longitude, heading, speed } = fix
     // Мусорные координаты (NaN/вне диапазона) — отбрасываем до всего остального.
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return
     if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return
     const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
 
-    // Координаты хуже 5 км не считаются живым фиксом: иначе Wi-Fi/OS
-    // мусорный ответ бесконечно сбрасывал watchdog и блокировал fallback.
+    // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
 
     const now = Date.now()
-    this.lastRawAt = now
+    this.sourceCandidates.set(source, {
+      source,
+      fix: { latitude, longitude, accuracy, heading, speed },
+      accuracy,
+      receivedAt: now,
+    })
+    const selected = selectGpsSource(
+      Array.from(this.sourceCandidates.values()),
+      this.selectedSource,
+      now,
+    )
+    if (!selected) return
+    this.selectedSource = selected.source
+    const chosen = selected.fix
+    const chosenAccuracy = chosen.accuracy
+    // Only the selected source is allowed to update heartbeat, filters and
+    // downstream position. Competing providers cannot overwrite a better fix.
+    this.lastRawAt = selected.receivedAt
     this.staleReported = false
-    this.opts.onHeartbeat({ at: now, accuracy })
+    this.opts.onHeartbeat({ at: selected.receivedAt, accuracy: chosenAccuracy })
+
+    // All following filters consume the selected candidate, never the raw callback.
+    const selectedFix = chosen
+    const selectedLatitude = selectedFix.latitude
+    const selectedLongitude = selectedFix.longitude
+    const selectedHeading = selectedFix.heading
+    const selectedSpeed = selectedFix.speed
+    const selectedAccuracy = chosenAccuracy
 
     // Точность: раньше любой фикс >100 м резался насовсем — в городе/в
     // помещении позиция так и не появлялась. Теперь неточный фикс принимается,
     // пока точного ещё не было; точные потом уточняют его.
-    if (accuracy > GOOD_ACC_M && now - this.lastGoodAt < GOOD_WINDOW_MS) return
-    if (accuracy <= GOOD_ACC_M) this.lastGoodAt = now
+    if (selectedAccuracy > GOOD_ACC_M && now - this.lastGoodAt < GOOD_WINDOW_MS) return
+    if (selectedAccuracy <= GOOD_ACC_M) this.lastGoodAt = now
 
     // Долгая пауза (тоннель, сон) — начинаем с чистого листа.
     if (this.lastEmitTime > 0 && now - this.lastEmitTime > GAP_RESET_MS) this.resetFilters()
@@ -318,7 +347,7 @@ export class GPSEngine {
     // растёт со временем, а после нескольких подряд «прыжков» новая точка
     // принимается как истинная.
     if (this.lastEmitTime > 0) {
-      const jump = haversineMetres(this.lastEmitLat, this.lastEmitLng, latitude, longitude)
+      const jump = haversineMetres(this.lastEmitLat, this.lastEmitLng, selectedLatitude, selectedLongitude)
       const dt = (now - this.lastEmitTime) / 1000
       if (jump > Math.max(500, MAX_SPEED_MS * dt)) {
         this.jumpRejects++
@@ -328,18 +357,18 @@ export class GPSEngine {
     }
     this.jumpRejects = 0
 
-    if (!this.kalman) this.kalman = { lat: latitude, lng: longitude, variance: accuracy * accuracy }
-    this.kalman = kalmanUpdate(this.kalman, latitude, longitude, accuracy)
+    if (!this.kalman) this.kalman = { lat: selectedLatitude, lng: selectedLongitude, variance: selectedAccuracy * selectedAccuracy }
+    this.kalman = kalmanUpdate(this.kalman, selectedLatitude, selectedLongitude, selectedAccuracy)
     if (now - this.lastEmitTime < this.opts.minIntervalMs) return
     const dist = haversineMetres(this.lastEmitLat, this.lastEmitLng, this.kalman.lat, this.kalman.lng)
     if (this.lastEmitTime > 0 && dist < this.opts.minDistanceM) return
-    const rawHeading = heading != null && Number.isFinite(heading)
-      ? heading : this.derivedHeading(this.kalman.lat, this.kalman.lng)
+    const rawHeading = selectedHeading != null && Number.isFinite(selectedHeading)
+      ? selectedHeading : this.derivedHeading(this.kalman.lat, this.kalman.lng)
     const smoothHeading = this.headingSmoother.push(rawHeading)
     const pos: GPSPosition = {
       lat: this.kalman.lat, lng: this.kalman.lng, heading: smoothHeading,
-      speed: speed != null && Number.isFinite(speed) && speed >= 0 ? speed : 0,
-      accuracy, timestamp: now,
+      speed: selectedSpeed != null && Number.isFinite(selectedSpeed) && selectedSpeed >= 0 ? selectedSpeed : 0,
+      accuracy: selectedAccuracy, timestamp: selected.receivedAt,
     }
     this.lastEmitTime = now
     this.lastEmitLat = this.kalman.lat
