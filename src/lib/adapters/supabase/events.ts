@@ -34,12 +34,28 @@ function notExpiredOrClause(): string {
 
 export const supabaseEventsAdapter: EventsAdapter = {
   async getEventsInBounds(minLat, maxLat, minLng, maxLng): Promise<RoadEvent[]> {
-    const { data, error } = await db.from("road_events").select("*")
-      .gte("lat", minLat).lte("lat", maxLat).gte("lng", minLng).lte("lng", maxLng)
-      .or(notExpiredOrClause()).order("created_at", { ascending: false }).limit(1000)
-    if (error) throw new Error(error.message)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return ((data ?? []) as any[]).map(toEvent)
+    const PAGE_SIZE = 1_000
+    const MAX_PAGES = 10
+    // PostgREST caps each response; fetch stable pages so global refreshes do
+    // not silently truncate the event set at the first 1,000 rows.
+    const rows: unknown[] = []
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const { data, error } = await db.from("road_events").select("*")
+        .gte("lat", minLat).lte("lat", maxLat).gte("lng", minLng).lte("lng", maxLng)
+        .or(notExpiredOrClause())
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+      if (error) throw new Error(error.message)
+      const batch = data ?? []
+      rows.push(...batch)
+      if (batch.length < PAGE_SIZE) return rows.map(toEvent)
+    }
+    Sentry.captureMessage('Event snapshot reached the 10,000 row safety limit', {
+      level: 'warning',
+      tags: { op: 'supabaseEvents.getEventsInBounds' },
+    })
+    return rows.map(toEvent)
   },
   async createEvent(payload: CreateEventPayload): Promise<RoadEvent> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
