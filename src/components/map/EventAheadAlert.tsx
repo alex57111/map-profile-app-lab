@@ -62,6 +62,7 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
       setVoteError(true)
       return
     }
+    setVoteError(false)
     setTimeout(onDismiss, 500)
   }
 
