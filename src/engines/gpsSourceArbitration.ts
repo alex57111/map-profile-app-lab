@@ -32,3 +32,7 @@ export function selectGpsSource<T>(
   if (current && current.accuracy <= best.accuracy * CURRENT_SOURCE_TOLERANCE) return current
   return best
 }
+
+export function hasFreshGpsFix(lastFixAt: number, now: number, maxAgeMs: number): boolean {
+  return lastFixAt > 0 && lastFixAt <= now && now - lastFixAt < maxAgeMs
+}
