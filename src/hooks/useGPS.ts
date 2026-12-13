@@ -3,33 +3,10 @@ import { GPSEngine } from '../engines/gps'
 import { Sentry } from '../lib/sentry'
 import type { GPSState, GPSPosition, Coords } from '../types/geo'
 import { saveLastFix } from '../lib/lastFix'
+import { advanceSimulatedPosition } from '../engines/gpsSimulation'
 
 const INITIAL_STATE: GPSState = { position: null, status: 'idle', error: null }
 export type SimulationQuality = 'good' | 'poor' | 'none'
-
-function movePosition(position: GPSPosition, speedKmh: number, heading: number, elapsedMs: number): GPSPosition {
-  const distance = (speedKmh / 3.6) * (elapsedMs / 1000)
-  const angularDistance = distance / 6_371_000
-  const bearing = heading * Math.PI / 180
-  const lat1 = position.lat * Math.PI / 180
-  const lng1 = position.lng * Math.PI / 180
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(angularDistance) +
-    Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing)
-  )
-  const lng2 = lng1 + Math.atan2(
-    Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
-    Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2)
-  )
-  return {
-    ...position,
-    lat: lat2 * 180 / Math.PI,
-    lng: ((lng2 * 180 / Math.PI + 540) % 360) - 180,
-    heading,
-    speed: speedKmh / 3.6,
-    timestamp: Date.now(),
-  }
-}
 
 export function useGPS(): GPSState & {
   start: () => void
@@ -222,7 +199,7 @@ export function useGPS(): GPSState & {
     const id = window.setInterval(() => {
       const current = simulatedPositionRef.current
       if (!current || !simulatedRef.current) return
-      const next = movePosition(current, simulationSpeedRef.current, simulationHeadingRef.current, 1_000)
+      const next = advanceSimulatedPosition(current, simulationSpeedRef.current, simulationHeadingRef.current, 1_000)
       simulatedPositionRef.current = next
       setState((s) => ({
         ...s,
