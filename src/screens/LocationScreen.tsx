@@ -445,6 +445,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       <LeafletMap
         position={gps.position}
         simulationMode={gps.simulated}
+        simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
         simulationHeading={gps.simulationHeading}
         events={combinedEvents}
         onlineUsers={onlineUsers}
