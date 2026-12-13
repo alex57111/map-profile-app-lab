@@ -357,14 +357,15 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     return accepted
   }, [voteOnEvent])
 
-  const handleConfirmRelevant = useCallback(async (eventId: string) => {
-    try {
-      await confirmEventRelevant(eventId)
-    } catch (e) {
-      // useMapEvents.confirmEventRelevant уже отправляет ошибку в Sentry —
-      // здесь только не даём необработанному rejection всплыть выше молча.
-      Sentry.captureException(e, { tags: { op: 'handleConfirmRelevant' }, extra: { eventId } })
-    }
+  const handleConfirmRelevant = useCallback(async (eventId: string): Promise<boolean> => {
+    const accepted = await confirmEventRelevant(eventId)
+    recordTestLog({
+      category: 'business',
+      action: accepted ? 'event_confirm_succeeded' : 'event_confirm_failed',
+      screen: 'map',
+      details: { result: accepted ? 'success' : 'cooldown_or_unverified' },
+    })
+    return accepted
   }, [confirmEventRelevant])
 
   const handleFABPress = useCallback(() => {
