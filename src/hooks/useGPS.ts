@@ -30,6 +30,7 @@ export function useGPS(): GPSState & {
   const engineRef = useRef<GPSEngine | null>(null)
   const mountedRef = useRef(true)
   const simulatedRef = useRef(false)
+  const resumeRealGpsRef = useRef(false)
   const simulatedPositionRef = useRef<GPSPosition | null>(null)
   const simulationQualityRef = useRef<SimulationQuality>('good')
   const simulationSpeedRef = useRef(0)
@@ -75,6 +76,7 @@ export function useGPS(): GPSState & {
     engineRef.current?.stop()
     engineRef.current = null
     simulatedRef.current = false
+    resumeRealGpsRef.current = false
     simulatedPositionRef.current = null
     setSimulated(false)
     setSimulationSpeedKmh(0)
@@ -83,6 +85,7 @@ export function useGPS(): GPSState & {
   }, [])
 
   const enableSimulation = useCallback((initialPosition: Coords) => {
+    resumeRealGpsRef.current = engineRef.current !== null
     engineRef.current?.stop()
     engineRef.current = null
     const now = Date.now()
@@ -117,10 +120,12 @@ export function useGPS(): GPSState & {
     simulatedRef.current = false
     simulatedPositionRef.current = null
     simulationSpeedRef.current = 0
+    const shouldResumeRealGps = resumeRealGpsRef.current
+    resumeRealGpsRef.current = false
     setSimulated(false)
     setSimulationSpeedKmh(0)
     setState(INITIAL_STATE)
-    start()
+    if (shouldResumeRealGps) start()
   }, [start])
 
   const setSimulationPosition = useCallback((coords: Coords) => {
