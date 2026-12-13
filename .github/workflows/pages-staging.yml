@@ -37,6 +37,7 @@ jobs:
         env:
           VITE_USE_SUPABASE: 'false'
           VITE_STAGING: 'true'
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

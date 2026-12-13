@@ -19,6 +19,7 @@ jobs:
       # verify = tsc --noEmit + тесты + vite build (build типы НЕ проверяет — поэтому tsc внутри verify).
       # Единая команда: локально, у агента и в CI проверяется одно и то же.
       - run: npm run verify
+      - run: node --check scripts/sync-test-logs.mjs
 
   edge-functions:
     runs-on: ubuntu-latest

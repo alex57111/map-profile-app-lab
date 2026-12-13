@@ -1,3 +1,5 @@
+import * as Sentry from '@sentry/react'
+
 export type TestLogCategory = 'ui' | 'map' | 'gps' | 'app' | 'business' | 'error'
 
 export interface TestLogInput {
@@ -13,13 +15,20 @@ export interface TestLogEntry extends TestLogInput {
 }
 
 const STORAGE_KEY = 'map-profile-test-log-v1'
+const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
+const BATCH_SIZE = 10
+const FLUSH_INTERVAL_MS = 15_000
 let memoryEntries: TestLogEntry[] = []
+let pendingEntries: TestLogEntry[] = []
 let nextId = 1
+let flushInProgress = false
+let flushTimer: number | undefined
 
 const SAFE_DETAIL_KEYS = new Set([
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
   'durationMs', 'distanceBand', 'target', 'count', 'status', 'source',
+  'errorType',
 ])
 
 function safeDetails(details?: TestLogInput['details']): TestLogInput['details'] {
@@ -34,44 +43,94 @@ function safeDetails(details?: TestLogInput['details']): TestLogInput['details']
   return Object.keys(safe).length ? safe : undefined
 }
 
+function readEntries(key: string): TestLogEntry[] {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.slice(-TEST_LOG_LIMIT) as TestLogEntry[]
+  } catch {
+    return []
+  }
+}
+
+function persistEntries(key: string, entries: TestLogEntry[]): void {
+  try { localStorage.setItem(key, JSON.stringify(entries.slice(-TEST_LOG_LIMIT))) } catch {
+    // Logging must never interfere with app functionality.
+  }
+}
+
 export function getTestLog(): TestLogEntry[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as TestLogEntry[]
-      if (Array.isArray(parsed)) {
-        memoryEntries = parsed.slice(-TEST_LOG_LIMIT)
-        return [...memoryEntries]
-      }
-    }
-  } catch {
-    // Private mode / storage quota: keep the current session in memory.
-  }
+    const stored = readEntries(STORAGE_KEY)
+    if (stored.length) memoryEntries = stored
+  } catch { /* use in-memory entries */ }
   return [...memoryEntries]
+}
+
+export function getPendingTestLogCount(): number {
+  return pendingEntries.length
+}
+
+export function isTestLogTransportConfigured(): boolean {
+  return Boolean(import.meta.env.VITE_SENTRY_DSN)
 }
 
 export function recordTestLog(input: TestLogInput): void {
   if (typeof window === 'undefined') return
+  const safe = safeDetails(input.details)
   const entry: TestLogEntry = {
     id: nextId++,
     timestamp: new Date().toISOString(),
     category: input.category,
     action: input.action.slice(0, 100),
     ...(input.screen ? { screen: input.screen.slice(0, 40) } : {}),
-    ...(safeDetails(input.details) ? { details: safeDetails(input.details) } : {}),
+    ...(safe ? { details: safe } : {}),
   }
   memoryEntries = [...getTestLog(), entry].slice(-TEST_LOG_LIMIT)
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryEntries))
-  } catch {
-    // Logging must never interfere with app functionality.
-  }
+  pendingEntries = [...pendingEntries, entry].slice(-TEST_LOG_LIMIT)
+  persistEntries(STORAGE_KEY, memoryEntries)
+  persistEntries(PENDING_KEY, pendingEntries)
   window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
+  if (pendingEntries.length >= BATCH_SIZE) void flushTestLog()
+}
+
+export async function flushTestLog(): Promise<void> {
+  if (flushInProgress || pendingEntries.length === 0 || !isTestLogTransportConfigured()) return
+  flushInProgress = true
+  const batch = [...pendingEntries]
+  try {
+    Sentry.withScope((scope) => {
+      scope.setTag('test_log_batch', 'true')
+      scope.setTag('test_log_count', String(batch.length))
+      scope.setContext('test_log_batch', {
+        schemaVersion: 1,
+        capturedAt: new Date().toISOString(),
+        entries: batch,
+      })
+      Sentry.captureMessage('MAP_PROFILE_TEST_LOG_BATCH', 'info')
+    })
+    const sent = await Sentry.flush(5_000)
+    if (!sent) throw new Error('Sentry transport flush timed out')
+    const sentIds = new Set(batch.map((entry) => entry.id))
+    pendingEntries = pendingEntries.filter((entry) => !sentIds.has(entry.id))
+    persistEntries(PENDING_KEY, pendingEntries)
+    window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
+  } catch {
+    // Keep the queue for the next retry. A failed upload must not affect the app.
+  } finally {
+    flushInProgress = false
+  }
 }
 
 export function clearTestLog(): void {
   memoryEntries = []
-  try { localStorage.removeItem(STORAGE_KEY) } catch { /* no-op */ }
+  pendingEntries = []
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(PENDING_KEY)
+  } catch { /* no-op */ }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
   }
@@ -80,22 +139,23 @@ export function clearTestLog(): void {
 export function initTestLogCapture(): () => void {
   if (typeof document === 'undefined') return () => undefined
 
+  memoryEntries = readEntries(STORAGE_KEY)
+  pendingEntries = readEntries(PENDING_KEY)
+  nextId = Math.max(0, ...memoryEntries.map((entry) => entry.id || 0)) + 1
+
   const onClick = (event: MouseEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
     const control = target.closest('button, a, [role="button"], input[type="button"], input[type="submit"], input[type="checkbox"], input[type="radio"], select')
     if (!control || control.closest('[data-test-log-ignore]')) return
 
-    const explicit = control.getAttribute('data-log-action') ||
-      control.getAttribute('aria-label') || control.getAttribute('title')
-    const text = (control.textContent || '').replace(/\s+/g, ' ').trim()
-    const safeText = text.length <= 48 && !/[\w.+-]+@[\w.-]+\.[a-z]{2,}|\+?\d[\d ()-]{7,}/i.test(text)
-      ? text : ''
+    // Не записываем текст кнопок и содержимое полей: там могут быть личные данные.
+    const action = control.getAttribute('data-log-action')
     recordTestLog({
       category: 'ui',
       action: 'control_click',
       screen: location.pathname,
-      details: { target: explicit || safeText || control.tagName.toLowerCase() },
+      details: { target: action || control.tagName.toLowerCase() },
     })
   }
 
@@ -123,38 +183,30 @@ export function initTestLogCapture(): () => void {
     pointerStart = null
   }
 
+  const onWindowError = () => {
+    recordTestLog({ category: 'error', action: 'window_error', screen: location.pathname, details: { errorType: 'javascript' } })
+  }
+  const onUnhandledRejection = () => {
+    recordTestLog({ category: 'error', action: 'unhandled_rejection', screen: location.pathname, details: { errorType: 'promise' } })
+  }
+  const onPageHide = () => { void flushTestLog() }
+
   document.addEventListener('click', onClick, true)
   document.addEventListener('pointerdown', onPointerDown, true)
   document.addEventListener('pointerup', onPointerUp, true)
+  window.addEventListener('error', onWindowError)
+  window.addEventListener('unhandledrejection', onUnhandledRejection)
+  window.addEventListener('pagehide', onPageHide)
+  flushTimer = window.setInterval(() => { void flushTestLog() }, FLUSH_INTERVAL_MS)
+  void flushTestLog()
+
   return () => {
     document.removeEventListener('click', onClick, true)
     document.removeEventListener('pointerdown', onPointerDown, true)
     document.removeEventListener('pointerup', onPointerUp, true)
+    window.removeEventListener('error', onWindowError)
+    window.removeEventListener('unhandledrejection', onUnhandledRejection)
+    window.removeEventListener('pagehide', onPageHide)
+    if (flushTimer !== undefined) window.clearInterval(flushTimer)
   }
-}
-
-export function downloadTestLog(format: 'json' | 'md'): void {
-  const entries = getTestLog()
-  const content = format === 'json'
-    ? JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, entries }, null, 2)
-    : [
-        '# Журнал тестирования',
-        '',
-        `Экспорт: ${new Date().toISOString()}`,
-        `Записей: ${entries.length}/${TEST_LOG_LIMIT}`,
-        '',
-        ...entries.map((entry) => {
-          const details = entry.details ? ` — ${Object.entries(entry.details).map(([k, v]) => `${k}: ${v}`).join(', ')}` : ''
-          return `- ${entry.timestamp} [${entry.category}] ${entry.screen ?? ''} ${entry.action}${details}`
-        }),
-        '',
-      ].join('\n')
-  const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/markdown' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `test-log-${new Date().toISOString().replace(/[:.]/g, '-')}.${format}`
-  anchor.click()
-  URL.revokeObjectURL(url)
-  recordTestLog({ category: 'app', action: 'log_export', details: { target: format } })
 }
