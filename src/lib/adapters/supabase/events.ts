@@ -68,25 +68,22 @@ export const supabaseEventsAdapter: EventsAdapter = {
     return toEvent(data)
   },
   async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
-    // The RPC raises a typed Postgres exception for duplicates/cooldowns.
-    // A successful RPC means this transaction committed the vote.
+    // Explicit result avoids treating silent legacy RPC returns as success.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (db as any).rpc("vote_on_event", { p_event_id: eventId, p_vote: vote === "yes" })
-    if (error) {
-      if (error.code === "P0001" || error.code === "P0002") return false
-      throw new Error(String(error.message))
-    }
-    return true
+    const { data, error } = await (db as any).rpc("vote_on_event_result", { p_event_id: eventId, p_vote: vote === "yes" })
+    if (error) throw new Error(String(error.message))
+    if (data === "accepted") return true
+    if (data === "rate_limited" || data === "duplicate" || data === "too_many" || data === "not_found") return false
+    throw new Error("Unexpected vote result from backend")
   },
   async confirmEventRelevant(eventId: string): Promise<boolean> {
-    // The RPC raises P0001 during the user's confirmation cooldown.
+    // Explicit result distinguishes a real TTL extension from cooldown.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (db as any).rpc("confirm_event_relevant", { p_event_id: eventId })
-    if (error) {
-      if (error.code === "P0001" || error.code === "P0002") return false
-      throw new Error(String(error.message))
-    }
-    return Boolean(data?.id)
+    const { data, error } = await (db as any).rpc("confirm_event_relevant_result", { p_event_id: eventId })
+    if (error) throw new Error(String(error.message))
+    if (data === "accepted") return true
+    if (data === "cooldown" || data === "not_found") return false
+    throw new Error("Unexpected confirmation result from backend")
   },
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
     // v2.51: вместо полного рефетча таблицы на каждое изменение клиент держит Map строк и применяет к ней
