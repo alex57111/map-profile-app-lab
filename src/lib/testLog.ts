@@ -1,5 +1,3 @@
-import * as Sentry from '@sentry/react'
-
 export type TestLogCategory = 'ui' | 'map' | 'gps' | 'app' | 'business' | 'error'
 
 export interface TestLogInput {
@@ -62,10 +60,8 @@ function persistEntries(key: string, entries: TestLogEntry[]): void {
 }
 
 export function getTestLog(): TestLogEntry[] {
-  try {
-    const stored = readEntries(STORAGE_KEY)
-    if (stored.length) memoryEntries = stored
-  } catch { /* use in-memory entries */ }
+  const stored = readEntries(STORAGE_KEY)
+  if (stored.length) memoryEntries = stored
   return [...memoryEntries]
 }
 
@@ -74,7 +70,7 @@ export function getPendingTestLogCount(): number {
 }
 
 export function isTestLogTransportConfigured(): boolean {
-  return Boolean(import.meta.env.VITE_SENTRY_DSN)
+  return Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)
 }
 
 export function recordTestLog(input: TestLogInput): void {
@@ -97,22 +93,20 @@ export function recordTestLog(input: TestLogInput): void {
 }
 
 export async function flushTestLog(): Promise<void> {
-  if (flushInProgress || pendingEntries.length === 0 || !isTestLogTransportConfigured()) return
+  const endpoint = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
   flushInProgress = true
-  const batch = [...pendingEntries]
+  const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   try {
-    Sentry.withScope((scope) => {
-      scope.setTag('test_log_batch', 'true')
-      scope.setTag('test_log_count', String(batch.length))
-      scope.setContext('test_log_batch', {
-        schemaVersion: 1,
-        capturedAt: new Date().toISOString(),
-        entries: batch,
-      })
-      Sentry.captureMessage('MAP_PROFILE_TEST_LOG_BATCH', 'info')
+    const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ schemaVersion: 1, entries: batch }),
+      mode: 'cors',
+      credentials: 'omit',
+      keepalive: true,
     })
-    const sent = await Sentry.flush(5_000)
-    if (!sent) throw new Error('Sentry transport flush timed out')
+    if (!response.ok) throw new Error(`Test log upload failed: ${response.status}`)
     const sentIds = new Set(batch.map((entry) => entry.id))
     pendingEntries = pendingEntries.filter((entry) => !sentIds.has(entry.id))
     persistEntries(PENDING_KEY, pendingEntries)

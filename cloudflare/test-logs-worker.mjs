@@ -1,0 +1,167 @@
+const ALLOWED_ORIGIN = 'https://alex57111.github.io'
+const LOG_PREFIX = 'log:'
+const LOG_TTL_SECONDS = 7 * 24 * 60 * 60
+const MAX_BODY_BYTES = 24 * 1024
+const MAX_BATCH_SIZE = 10
+const MAX_REPORT_ENTRIES = 100
+const MAX_LIST_PAGES = 10
+const MAX_REQUESTS_PER_HOUR = 120
+
+const CATEGORIES = new Set(['ui', 'map', 'gps', 'app', 'business', 'error'])
+const DETAIL_KEYS = new Set([
+  'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
+  'durationMs', 'distanceBand', 'target', 'count', 'status', 'source',
+  'errorType',
+])
+
+function json(data, status = 200, origin = null) {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+  if (origin === ALLOWED_ORIGIN) {
+    headers['access-control-allow-origin'] = ALLOWED_ORIGIN
+    headers['vary'] = 'Origin'
+  }
+  return new Response(JSON.stringify(data), { status, headers })
+}
+
+function cors(request) {
+  const origin = request.headers.get('Origin')
+  if (origin !== ALLOWED_ORIGIN) return new Response(null, { status: 403 })
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'access-control-allow-origin': ALLOWED_ORIGIN,
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+      'access-control-max-age': '86400',
+      'vary': 'Origin',
+    },
+  })
+}
+
+function sanitizeEntry(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (!CATEGORIES.has(value.category)) return null
+  if (typeof value.action !== 'string' || !value.action.trim() || value.action.length > 100) return null
+  if (typeof value.timestamp !== 'string' || !Number.isFinite(Date.parse(value.timestamp))) return null
+  if (!Number.isSafeInteger(value.id) || value.id < 0) return null
+
+  const entry = {
+    id: value.id,
+    timestamp: new Date(value.timestamp).toISOString(),
+    category: value.category,
+    action: value.action.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100),
+  }
+  if (typeof value.screen === 'string') {
+    // Keep only a short pathname; discard query strings and fragments.
+    const path = value.screen.split(/[?#]/, 1)[0].slice(0, 80)
+    if (path.startsWith('/')) entry.screen = path
+  }
+  if (value.details && typeof value.details === 'object' && !Array.isArray(value.details)) {
+    const details = {}
+    for (const [key, detail] of Object.entries(value.details)) {
+      if (!DETAIL_KEYS.has(key)) continue
+      if (typeof detail === 'string') details[key] = detail.slice(0, 80)
+      else if (typeof detail === 'number' && Number.isFinite(detail)) details[key] = detail
+      else if (typeof detail === 'boolean' || detail === null) details[key] = detail
+    }
+    if (Object.keys(details).length) entry.details = details
+  }
+  return entry
+}
+
+async function rateLimit(request, env) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip))
+  const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 24)
+  const key = `rate:${hash}`
+  const current = Number(await env.TEST_LOGS.get(key) || 0)
+  if (current >= MAX_REQUESTS_PER_HOUR) return false
+  await env.TEST_LOGS.put(key, String(current + 1), { expirationTtl: 60 * 60 })
+  return true
+}
+
+async function ingest(request, env) {
+  const origin = request.headers.get('Origin')
+  if (origin !== ALLOWED_ORIGIN) return json({ error: 'origin_not_allowed' }, 403)
+  const length = Number(request.headers.get('Content-Length') || 0)
+  if (length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413, origin)
+  if (!(await rateLimit(request, env))) return json({ error: 'rate_limit_exceeded' }, 429, origin)
+
+  let payload
+  try {
+    const text = await request.text()
+    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+      return json({ error: 'payload_too_large' }, 413, origin)
+    }
+    payload = JSON.parse(text)
+  } catch {
+    return json({ error: 'invalid_json' }, 400, origin)
+  }
+
+  if (payload?.schemaVersion !== 1 || !Array.isArray(payload.entries) ||
+      payload.entries.length < 1 || payload.entries.length > MAX_BATCH_SIZE) {
+    return json({ error: 'invalid_batch' }, 400, origin)
+  }
+
+  const entries = payload.entries.map(sanitizeEntry)
+  if (entries.some((entry) => entry === null)) return json({ error: 'invalid_entry' }, 400, origin)
+
+  const receivedAt = new Date().toISOString()
+  await Promise.all(entries.map((entry) => {
+    const sortableTime = entry.timestamp.replace(/[^0-9]/g, '').padEnd(17, '0')
+    const key = `${LOG_PREFIX}${sortableTime}:${crypto.randomUUID()}`
+    return env.TEST_LOGS.put(key, JSON.stringify({ ...entry, receivedAt }), {
+      expirationTtl: LOG_TTL_SECONDS,
+    })
+  }))
+
+  return json({ accepted: entries.length, receivedAt }, 202, origin)
+}
+
+async function readReport(env) {
+  const names = []
+  let cursor
+  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+    const result = await env.TEST_LOGS.list({ prefix: LOG_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) })
+    names.push(...result.keys.map((item) => item.name))
+    cursor = result.list_complete ? undefined : result.cursor
+    if (!cursor) break
+  }
+
+  const latestNames = names.sort().slice(-MAX_REPORT_ENTRIES)
+  const values = await Promise.all(latestNames.map((key) => env.TEST_LOGS.get(key)))
+  const entries = values.filter(Boolean).map((value) => {
+    try { return JSON.parse(value) } catch { return null }
+  }).filter(Boolean).sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-MAX_REPORT_ENTRIES)
+
+  return {
+    schemaVersion: 1,
+    source: 'cloudflare-workers-kv',
+    environment: 'staging',
+    maxEntries: MAX_REPORT_ENTRIES,
+    entryCount: entries.length,
+    entries,
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url)
+    if (request.method === 'OPTIONS' && url.pathname === '/ingest') return cors(request)
+    if (request.method === 'GET' && url.pathname === '/health') {
+      return json({ ok: true, service: 'map-profile-test-logs' })
+    }
+    if (request.method === 'POST' && url.pathname === '/ingest') {
+      if (!env.TEST_LOGS) return json({ error: 'kv_binding_missing' }, 503, request.headers.get('Origin'))
+      return ingest(request, env)
+    }
+    if (request.method === 'GET' && url.pathname === '/report') {
+      const expected = env.REPORT_TOKEN
+      const supplied = request.headers.get('Authorization') || ''
+      if (!expected || supplied !== `Bearer ${expected}`) return json({ error: 'unauthorized' }, 401)
+      if (!env.TEST_LOGS) return json({ error: 'kv_binding_missing' }, 503)
+      return json(await readReport(env))
+    }
+    return json({ error: 'not_found' }, 404)
+  },
+}
