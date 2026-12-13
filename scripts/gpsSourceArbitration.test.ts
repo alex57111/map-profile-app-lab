@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { selectGpsSource, type GpsSourceCandidate } from '../src/engines/gpsSourceArbitration.ts'
+import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from '../src/engines/gpsSourceArbitration.ts'
 
 const candidate = (source: string, accuracy: number, receivedAt: number): GpsSourceCandidate<string> => ({
   source, accuracy, receivedAt, fix: source,
@@ -37,4 +37,9 @@ assert.equal(
   'future timestamps are rejected',
 )
 
-console.log('gpsSourceArbitration: 6 checks passed')
+assert.equal(hasFreshGpsFix(now - 1_000, now, 15_000), true, 'recent fix suppresses errors from another source')
+assert.equal(hasFreshGpsFix(now - 15_001, now, 15_000), false, 'stale fix no longer suppresses source errors')
+assert.equal(hasFreshGpsFix(now + 1, now, 15_000), false, 'future fix timestamp is invalid')
+assert.equal(hasFreshGpsFix(0, now, 15_000), false, 'missing fix is not fresh')
+
+console.log('gpsSourceArbitration: 10 checks passed')
