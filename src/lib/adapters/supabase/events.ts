@@ -34,9 +34,10 @@ function notExpiredOrClause(): string {
 
 export const supabaseEventsAdapter: EventsAdapter = {
   async getEventsInBounds(minLat, maxLat, minLng, maxLng): Promise<RoadEvent[]> {
-    const { data } = await db.from("road_events").select("*")
+    const { data, error } = await db.from("road_events").select("*")
       .gte("lat", minLat).lte("lat", maxLat).gte("lng", minLng).lte("lng", maxLng)
-      .or(notExpiredOrClause()).order("created_at", { ascending: false }).limit(200)
+      .or(notExpiredOrClause()).order("created_at", { ascending: false }).limit(1000)
+    if (error) throw new Error(error.message)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return ((data ?? []) as any[]).map(toEvent)
   },
