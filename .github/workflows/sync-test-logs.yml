@@ -1,8 +1,6 @@
 name: sync-staging-test-logs
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
 permissions:
