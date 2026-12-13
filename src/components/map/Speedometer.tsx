@@ -5,24 +5,26 @@ import { COLORS, FONT, RADIUS } from '../ui/tokens'
 interface Props {
   speedKmh: number
   limitKmh: number | null
+  available: boolean
 }
 
-export function Speedometer({ speedKmh, limitKmh }: Props) {
+export function Speedometer({ speedKmh, limitKmh, available }: Props) {
   const prevSpeedRef = useRef(speedKmh)
   const [flash, setFlash] = useState(false)
 
-  const isOver = limitKmh !== null && speedKmh > limitKmh + 5
-  const isWarn = limitKmh !== null && speedKmh > limitKmh - 5 && !isOver
+  const isOver = available && limitKmh !== null && speedKmh > limitKmh + 5
+  const isWarn = available && limitKmh !== null && speedKmh > limitKmh - 5 && !isOver
 
   // Вибрация и мигание при превышении
   useEffect(() => {
+    if (!available) { setFlash(false); prevSpeedRef.current = speedKmh; return }
     if (isOver && !flash) {
       setFlash(true)
       if ('vibrate' in navigator) navigator.vibrate([100, 50, 100])
       setTimeout(() => setFlash(false), 600)
     }
     prevSpeedRef.current = speedKmh
-  }, [isOver, speedKmh]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [available, isOver, speedKmh]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const bg = isOver
     ? (flash ? '#EF4444' : '#C2190E')
@@ -72,7 +74,7 @@ export function Speedometer({ speedKmh, limitKmh }: Props) {
           fontVariantNumeric: 'tabular-nums',
           letterSpacing: -1,
         }}>
-          {Math.round(speedKmh)}
+          {available ? Math.round(speedKmh) : '—'}
         </div>
         <div style={{
           fontSize: FONT.xs,
@@ -80,12 +82,12 @@ export function Speedometer({ speedKmh, limitKmh }: Props) {
           fontWeight: 500,
           marginTop: 1,
         }}>
-          км/ч
+          {available ? 'км/ч' : 'недоступно'}
         </div>
       </div>
 
       {/* Знак ограничения скорости */}
-      {limitKmh !== null && (
+      {available && limitKmh !== null && (
         <div style={{
           width: 36, height: 36,
           borderRadius: '50%',

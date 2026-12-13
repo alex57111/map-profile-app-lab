@@ -14,6 +14,11 @@ t('denied и idle — всегда none', () => {
   assert.equal(gpsQuality(st({ status: 'denied', lastFixAt: NOW }), NOW), 'none')
   assert.equal(gpsQuality(st({ status: 'idle', lastFixAt: NOW }), NOW), 'none')
 })
+t('lost — немедленно none даже при свежем последнем фиксе', () => {
+  assert.equal(gpsQuality(st({ status: 'lost', lastFixAt: NOW - 1_000, lastAccuracy: 5 }), NOW), 'none')
+  assert.equal(gpsQuality(st({ status: 'lost', lastFixAt: NOW - 29_000, lastAccuracy: 5 }), NOW), 'none')
+  assert.equal(gpsQuality(st({ status: 'lost' }), NOW), 'none')
+})
 t('поиск первого фикса: до 15 с — poor, дольше — none', () => {
   assert.equal(gpsQuality(st({ status: 'acquiring', startedAt: NOW - 5_000 }), NOW), 'poor')
   assert.equal(gpsQuality(st({ status: 'acquiring', startedAt: NOW - 15_000 }), NOW), 'poor')

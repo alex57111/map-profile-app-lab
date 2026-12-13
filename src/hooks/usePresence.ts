@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { OnlineUser } from '../types/user'
 import type { GPSPosition } from '../types/geo'
+import type { GpsQuality } from '../engines/gpsQuality'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
 import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers } from '../lib/presenceApi'
@@ -17,7 +18,7 @@ const MAX_FIX_AGE_MS = 20_000 // позицию старше — не отпра
 
 const NO_USERS: OnlineUser[] = []
 
-export function usePresence(position: GPSPosition | null) {
+export function usePresence(position: GPSPosition | null, quality: GpsQuality) {
   const auth = useAuth()
   const authenticated = auth.status === 'authenticated'
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>(NO_USERS)
@@ -26,6 +27,8 @@ export function usePresence(position: GPSPosition | null) {
 
   const posRef = useRef<GPSPosition | null>(position)
   posRef.current = position
+  const qualityRef = useRef<GpsQuality>(quality)
+  qualityRef.current = quality
   const errorReported = useRef(false)
   const reportError = (e: unknown, op: string) => {
     if (errorReported.current) return // не засоряем Sentry повторами
@@ -45,10 +48,14 @@ export function usePresence(position: GPSPosition | null) {
   // Отправка своей позиции.
   useEffect(() => {
     if (!PRESENCE_ENABLED || !authenticated) return
+    if (quality !== 'good') {
+      removePresenceRemote().catch(() => { /* серверный TTL остаётся страховкой */ })
+      return
+    }
     let stopped = false
     const tick = () => {
       const p = posRef.current
-      if (stopped || document.visibilityState !== 'visible' || !p) return
+      if (stopped || qualityRef.current !== 'good' || document.visibilityState !== 'visible' || !p) return
       if (Date.now() - p.timestamp > MAX_FIX_AGE_MS) return
       reportPresence(p.lat, p.lng, p.heading, p.speed).catch((e) => reportError(e, 'usePresence.report'))
     }
@@ -66,7 +73,7 @@ export function usePresence(position: GPSPosition | null) {
       remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authenticated])
+  }, [authenticated, quality])
 
   // Список онлайн — только админ.
   useEffect(() => {
