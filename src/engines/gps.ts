@@ -1,6 +1,6 @@
 import type { GPSPosition, GPSStatus } from '../types/geo'
 import { isInsideTelegram, hasTelegramLocationManager, getTelegramLocation, getTelegramWebApp, type TelegramLocationData } from '../lib/telegram'
-import { selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
+import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -385,9 +385,13 @@ export class GPSEngine {
   }
 
   private handleGeoError(err: GeolocationPositionError): void {
+    const now = Date.now()
+    // An error from one browser watcher must not overwrite a fresh fix from
+    // the competing watcher or Telegram LocationManager.
+    if (hasFreshGpsFix(this.lastRawAt, now, STALE_AFTER_MS)) return
     // В Telegram браузерный GPS — только запасной: пока Telegram отдаёт фиксы,
     // его ошибки (например, запрет в WebView) не должны перебивать статус.
-    if (this.inTelegram && Date.now() - this.lastTgFixAt < FALLBACK_AFTER_MS) return
+    if (this.inTelegram && hasFreshGpsFix(this.lastTgFixAt, now, FALLBACK_AFTER_MS)) return
     switch (err.code) {
       case err.PERMISSION_DENIED: this.opts.onError('denied', 'Доступ к геолокации запрещён', err.code); break
       case err.POSITION_UNAVAILABLE: this.opts.onError('lost', 'Сигнал GPS потерян', err.code); break
