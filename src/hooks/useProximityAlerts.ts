@@ -128,9 +128,6 @@ export function useProximityAlerts(
       }
       for (const id of knownRef.current.keys()) if (!next.has(id)) index.remove(id)
       knownRef.current = next
-    } catch (e) {
-      fail('syncEvents', e)
-    }
       // В режиме симуляции событие может появиться уже рядом с фиксированной
       // стрелкой. Проверяем текущую тестовую позицию сразу после обновления индекса.
       const currentPosition = positionRef.current
