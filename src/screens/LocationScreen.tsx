@@ -588,7 +588,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
             >↷</button>
           </div>
           <div style={{ marginTop: 8, color: "#FCA5A5", lineHeight: 1.35 }}>
-            Перемещайте карту: координаты GPS следуют за её центром. Серверные операции отключены.
+            Перемещайте карту: GPS следует за центром. Presence, события и голоса заблокированы; OSM/OSRM-запросы используют тестовые координаты.
           </div>
         </div>
       )}
