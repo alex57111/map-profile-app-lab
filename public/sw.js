@@ -49,7 +49,8 @@ async function handleTile(request, event) {
 
   try {
     // Обычный fetch сохраняет штатную HTTP cache/validator семантику браузера.
-    const response = await fetch(request)
+    const networkRequest = new Request(request, { mode: 'cors', credentials: 'omit' })
+    const response = await fetch(networkRequest)
     if (response.ok && cacheLifetime(response) > 0) {
       const headers = new Headers(response.headers)
       headers.set(STORED_AT_HEADER, String(Date.now()))
