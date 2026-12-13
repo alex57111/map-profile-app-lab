@@ -271,11 +271,6 @@ export class GPSEngine {
     if (!Number.isFinite(data.latitude) || !Number.isFinite(data.longitude) ||
       Math.abs(data.latitude) > 90 || Math.abs(data.longitude) > 180) return
     const accuracy = data.horizontal_accuracy ?? 30
-    // Только точный Telegram fix считается подтверждением живого GPS.
-    // Coarse-ответы продолжают обрабатываться, но не отключают browser fallback.
-    if (Number.isFinite(accuracy) && accuracy > 0 && accuracy <= GOOD_ACC_M) {
-      this.lastTgFixAt = Date.now()
-    }
     this.emit({
       latitude: data.latitude,
       longitude: data.longitude,
@@ -319,12 +314,6 @@ export class GPSEngine {
     this.selectedSource = selected.source
     const chosen = selected.fix
     const chosenAccuracy = chosen.accuracy
-    // Only the selected source is allowed to update heartbeat, filters and
-    // downstream position. Competing providers cannot overwrite a better fix.
-    this.lastRawAt = selected.receivedAt
-    this.staleReported = false
-    this.opts.onHeartbeat({ at: selected.receivedAt, accuracy: chosenAccuracy })
-
     // All following filters consume the selected candidate, never the raw callback.
     const selectedFix = chosen
     const selectedLatitude = selectedFix.latitude
@@ -337,7 +326,6 @@ export class GPSEngine {
     // помещении позиция так и не появлялась. Теперь неточный фикс принимается,
     // пока точного ещё не было; точные потом уточняют его.
     if (selectedAccuracy > GOOD_ACC_M && now - this.lastGoodAt < GOOD_WINDOW_MS) return
-    if (selectedAccuracy <= GOOD_ACC_M) this.lastGoodAt = now
 
     // Долгая пауза (тоннель, сон) — начинаем с чистого листа.
     if (this.lastEmitTime > 0 && now - this.lastEmitTime > GAP_RESET_MS) this.resetFilters()
@@ -356,6 +344,16 @@ export class GPSEngine {
       }
     }
     this.jumpRejects = 0
+
+    // A fix refreshes the watchdog only after accuracy and jump filters accept it.
+    // Raw callbacks rejected by filters must not keep a broken GPS session alive.
+    this.lastRawAt = selected.receivedAt
+    this.staleReported = false
+    this.opts.onHeartbeat({ at: selected.receivedAt, accuracy: selectedAccuracy })
+    if (selectedAccuracy <= GOOD_ACC_M) this.lastGoodAt = selected.receivedAt
+    if (selected.source === 'telegram' && selectedAccuracy <= GOOD_ACC_M) {
+      this.lastTgFixAt = selected.receivedAt
+    }
 
     if (!this.kalman) this.kalman = { lat: selectedLatitude, lng: selectedLongitude, variance: selectedAccuracy * selectedAccuracy }
     this.kalman = kalmanUpdate(this.kalman, selectedLatitude, selectedLongitude, selectedAccuracy)
