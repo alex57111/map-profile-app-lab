@@ -35,6 +35,7 @@ import { useAverageSpeedZone } from "../hooks/useAverageSpeedZone"
 import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
+import { canCreateManualEvent, gpsQuality } from "../engines/gpsQuality"
 import { useOsmCameras } from "../hooks/useOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
@@ -63,6 +64,12 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const gpsRef = useRef(gps)
+  gpsRef.current = gps
+  const authStatusRef = useRef(authStatus)
+  authStatusRef.current = authStatus
+  const currentGpsQuality = gpsQuality(gps, Date.now())
+  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
@@ -169,7 +176,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [zoom, setZoom] = useState(14)
 
   const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
-  const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated)
+  const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = [...events, ...osmZones]
   // Оповещения о событиях (заход 37). Основной — новый модуль
@@ -321,10 +328,19 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ) => {
+    const hasGoodGps = () => authStatusRef.current === 'authenticated' && canCreateManualEvent(gpsRef.current, Date.now())
+    if (!hasGoodGps()) {
+      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_not_good' } })
+      return
+    }
     recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
     try {
       // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
       const snapped = await snapToRoad(coords)
+      if (!hasGoodGps()) {
+        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
+        return
+      }
       const at = snapped ?? coords
       await createEvent({
         type, lat: at.lat, lng: at.lng,
@@ -357,24 +373,22 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     return accepted
   }, [voteOnEvent])
 
-  const handleConfirmRelevant = useCallback(async (eventId: string) => {
-    try {
-      await confirmEventRelevant(eventId)
-    } catch (e) {
-      // useMapEvents.confirmEventRelevant уже отправляет ошибку в Sentry —
-      // здесь только не даём необработанному rejection всплыть выше молча.
-      Sentry.captureException(e, { tags: { op: 'handleConfirmRelevant' }, extra: { eventId } })
-    }
+  const handleConfirmRelevant = useCallback(async (eventId: string): Promise<boolean> => {
+    const accepted = await confirmEventRelevant(eventId)
+    recordTestLog({
+      category: 'business',
+      action: accepted ? 'event_confirm_succeeded' : 'event_confirm_failed',
+      screen: 'map',
+      details: { result: accepted ? 'success' : 'cooldown_or_unverified' },
+    })
+    return accepted
   }, [confirmEventRelevant])
 
   const handleFABPress = useCallback(() => {
-    if (selecting) return
-    if (authStatus !== 'authenticated') return // идёт анонимный вход — пока нельзя
-    const center = gps.position
-      ? { lat: gps.position.lat, lng: gps.position.lng }
-      : mapCenterRef.current
+    if (selecting || !canCreateEvent || !gps.position) return
+    const center = { lat: gps.position.lat, lng: gps.position.lng }
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [gps.position, selecting, authStatus])
+  }, [canCreateEvent, gps.position, selecting])
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
@@ -677,7 +691,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         <RecenterButton active={autoCenter} onRecenter={handleRecenter} />
       </div>
       <ZoomPercentBadge minZoom={MAP_MIN_ZOOM} maxZoom={MAP_MAX_ZOOM} />
-      {!selecting && authStatus === 'authenticated' && <AddEventFAB onPress={handleFABPress} />}
+      {!selecting && authStatus === 'authenticated' && <AddEventFAB onPress={handleFABPress} disabled={!canCreateEvent || selecting} />}
       {!selecting && authStatus !== 'authenticated' && (
         // Вход ещё не завершён (или не удался) — показываем некликабельный
         // индикатор вместо активной кнопки создания события.
@@ -709,6 +723,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         onCreate={handleCreateEvent}
         onClose={() => { setAddSheetOpen(false); setPendingCoords(null) }}
         creating={creating}
+        disabled={!canCreateEvent}
       />
       <EventDetailSheet
         event={selectedEvent}

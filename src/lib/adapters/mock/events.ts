@@ -45,6 +45,7 @@ const eventsStore: MockRoadEvent[] = [
 const votesStore = new Map<string, Map<string, VoteValue>>()
 // SQL vote_rate_log parity: rolling 10-minute window, shared across all events per user.
 const voteRateLog = new Map<string, number[]>()
+const confirmTimestamps = new Map<string, Map<string, number>>()
 const subscribers: Array<(events: RoadEvent[]) => void> = []
 
 function activeEvents(): RoadEvent[] {
@@ -102,7 +103,7 @@ export const mockEventsAdapter: EventsAdapter = {
     return event
   },
 
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<void> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
     await delay(150)
     const stored = localStorage.getItem("mock_user_profile")
     const userId = stored ? JSON.parse(stored).id : "anon"
@@ -120,7 +121,7 @@ export const mockEventsAdapter: EventsAdapter = {
     })
 
     if (decision.recordRateLimit) voteRateLog.set(userId, decision.nextRateTimestamps)
-    if (decision.status === "rate_limited" || decision.status === "duplicate") return
+    if (decision.status === "rate_limited" || decision.status === "duplicate") return false
     if (decision.status === "too_many") {
       throw new Error("Too many votes, try again later")
     }
@@ -129,21 +130,39 @@ export const mockEventsAdapter: EventsAdapter = {
     // does not decrement the previous counter.
     userVotes.set(eventId, vote)
     const ev = eventsStore.find((e) => e.id === eventId)
-    if (!ev) return
+    if (!ev) return false
 
     applyMockVoteToEvent(ev, vote, isAdmin, now)
     notifySubscribers()
+    return true
   },
 
-  async confirmEventRelevant(eventId: string): Promise<void> {
+  async confirmEventRelevant(eventId: string): Promise<boolean> {
     await delay(150)
     const ev = eventsStore.find((e) => e.id === eventId)
-    if (!ev) return
+    if (!ev) return false
+
+    const stored = localStorage.getItem("mock_user_profile")
+    const userId = stored ? JSON.parse(stored).id : "anon"
+    const isAdmin = await mockAuthAdapter.isAdmin()
+    const now = Date.now()
+    let userConfirms = confirmTimestamps.get(userId)
+    if (!userConfirms) {
+      userConfirms = new Map()
+      confirmTimestamps.set(userId, userConfirms)
+    }
+    const lastConfirmedAt = userConfirms.get(eventId)
+    if (!isAdmin && lastConfirmedAt !== undefined && now - lastConfirmedAt < 10 * 60_000) {
+      return false
+    }
+
     const cfg = EVENT_TYPE_CONFIG[ev.type]
-    ev.expiresAt = cfg.ttlMins === null ? null : new Date(Date.now() + cfg.ttlMins * 60_000).toISOString()
-    ev.updatedAt = new Date().toISOString()
+    ev.expiresAt = cfg.ttlMins === null ? null : new Date(now + cfg.ttlMins * 60_000).toISOString()
+    ev.updatedAt = new Date(now).toISOString()
     ev.negativeStreak = 0
+    userConfirms.set(eventId, now)
     notifySubscribers()
+    return true
   },
 
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {

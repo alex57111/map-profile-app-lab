@@ -15,12 +15,16 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const [events, setEvents] = useState<RoadEvent[]>([])
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
+  const eventRevisionRef = useRef(0)
 
   // Realtime — доставка изменений с минимальной задержкой. После собственных
   // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
   const refreshEvents = useCallback(async (reason: string): Promise<RoadEvent[] | null> => {
     try {
+      const revisionAtStart = eventRevisionRef.current
       const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
+      // A newer Realtime update wins over a snapshot that started earlier.
+      if (revisionAtStart !== eventRevisionRef.current) return fresh
       setEvents(fresh)
       recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
       return fresh
@@ -34,6 +38,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
     const unsub = eventsAdapter.subscribeToEvents((all) => {
+      eventRevisionRef.current += 1
       setEvents(all)
     })
     unsubRef.current = unsub
@@ -64,23 +69,14 @@ export function useMapEvents(_bounds: MapBounds | null) {
 
   const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<boolean> => {
     try {
-      const before = events.find((event) => event.id === eventId)
-      await eventsAdapter.voteOnEvent(eventId, vote)
-      const fresh = await refreshEvents('afterVote')
-      if (!fresh) return false
-
-      const after = fresh.find((event) => event.id === eventId)
-      if (before && after) {
-        const previousCount = vote === 'yes' ? before.positiveVotes : before.negativeVotes
-        const currentCount = vote === 'yes' ? after.positiveVotes : after.negativeVotes
-        // vote_on_event may silently ignore a duplicate/rate-limited request.
-        // Verify persisted counters before the UI reports that the vote counted.
-        if (currentCount <= previousCount) {
-          recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
-          return false
-        }
+      const accepted = await eventsAdapter.voteOnEvent(eventId, vote)
+      if (!accepted) {
+        recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
+        return false
       }
-
+      // The RPC result is authoritative. Refresh is a UI consistency fallback,
+      // not a condition for reporting a committed vote as accepted.
+      await refreshEvents('afterVote')
       syncEventPosts()
       return true
     } catch (e) {
@@ -90,19 +86,21 @@ export function useMapEvents(_bounds: MapBounds | null) {
       })
       return false
     }
-  }, [events, eventsAdapter, refreshEvents])
+  }, [eventsAdapter, refreshEvents])
 
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
-  const confirmEventRelevant = useCallback(async (eventId: string): Promise<void> => {
+  const confirmEventRelevant = useCallback(async (eventId: string): Promise<boolean> => {
     try {
-      await eventsAdapter.confirmEventRelevant(eventId)
+      const accepted = await eventsAdapter.confirmEventRelevant(eventId)
+      if (!accepted) return false
       await refreshEvents('afterConfirm')
+      return true
     } catch (e) {
       Sentry.captureException(e, {
         tags: { op: 'useMapEvents.confirmEventRelevant' },
         extra: { eventId },
       })
-      throw e
+      return false
     }
   }, [eventsAdapter, refreshEvents])
 

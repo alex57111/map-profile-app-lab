@@ -7,7 +7,7 @@ interface Props {
   event: RoadEvent | null
   onVote: (eventId: string, vote: 'yes' | 'no') => Promise<boolean>
   // Блок 6: «Подтвердить, что событие всё ещё актуально».
-  onConfirmRelevant: (eventId: string) => Promise<void>
+  onConfirmRelevant: (eventId: string) => Promise<boolean>
   onClose: () => void
 }
 
@@ -33,6 +33,8 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
   // RPC можно вызывать многократно, но кнопка не должна вести себя как
   // будто ничего не произошло.
   const [confirmed, setConfirmed] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
 
   // Хуки должны идти до раннего return — сброс по event?.id, аналогично
   // сбросу в EventAheadAlert по alerts[0]?.event.id.
@@ -40,6 +42,8 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
     setVoted(false)
     setVoteError(null)
     setConfirmed(false)
+    setConfirming(false)
+    setConfirmError(null)
   }, [event?.id])
 
   if (!event) return null
@@ -58,14 +62,24 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
       setVoted(true)
       setVoteError(null)
     } else {
-      setVoteError('Голос не принят. Проверьте соединение и интервал между голосами (30 секунд).')
+      setVoteError('Голос не принят: возможно, он уже учтён или действует ограничение частоты.')
     }
   }
 
   const handleConfirmRelevant = async () => {
-    if (confirmed) return
-    await onConfirmRelevant(event.id)
-    setConfirmed(true)
+    if (confirmed || confirming) return
+    setConfirming(true)
+    try {
+      const accepted = await onConfirmRelevant(event.id)
+      if (accepted) {
+        setConfirmed(true)
+        setConfirmError(null)
+      } else {
+        setConfirmError('Подтверждение не принято: возможно, событие уже подтверждено недавно или больше недоступно.')
+      }
+    } finally {
+      setConfirming(false)
+    }
   }
 
   return (
@@ -137,7 +151,15 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
           </div>
         )}
 
-        <button onClick={() => void handleConfirmRelevant()} disabled={confirmed} style={{
+        {confirmError && (
+          <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{confirmError}</div>
+        )}
+        {confirmed && (
+          <div role="status" style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+            Актуальность события подтверждена.
+          </div>
+        )}
+        <button onClick={() => void handleConfirmRelevant()} disabled={confirmed || confirming} style={{
           width: '100%', padding: '12px', marginBottom: SPACING.sm,
           backgroundColor: confirmed ? COLORS.bgElevated : (stale ? COLORS.error + '18' : COLORS.bgElevated),
           border: `1px solid ${confirmed ? COLORS.border : (stale ? COLORS.error : COLORS.border)}`,

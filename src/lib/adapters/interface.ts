@@ -19,9 +19,9 @@ export interface AuthAdapter {
 export interface EventsAdapter {
   getEventsInBounds(minLat: number, maxLat: number, minLng: number, maxLng: number): Promise<RoadEvent[]>
   createEvent(payload: CreateEventPayload): Promise<RoadEvent>
-  voteOnEvent(eventId: string, vote: VoteValue): Promise<void>
+  voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean>
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
-  confirmEventRelevant(eventId: string): Promise<void>
+  confirmEventRelevant(eventId: string): Promise<boolean>
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void
 }
 

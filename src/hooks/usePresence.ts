@@ -1,31 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
 import type { OnlineUser } from '../types/user'
 import type { GPSPosition } from '../types/geo'
+import type { GpsQuality } from '../engines/gpsQuality'
 import { useAuth } from './useAuth'
 import { Sentry } from '../lib/sentry'
-import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers } from '../lib/presenceApi'
+import { PRESENCE_ENABLED, reportPresence, removePresenceRemote, fetchOnlineUsers, reportTestPresence, removeTestPresenceRemote, fetchTestOnlineUsers } from '../lib/presenceApi'
 
-// Заход 53: настоящее присутствие вместо захардкоженных mock-пользователей.
-// - Все: пока Карта открыта и приложение видно — раз в REPORT_MS шлют свою позицию.
-//   Свернули / закрыли карту — позиция удаляется (на сервере и так «протухает» за 30 с).
-// - Только админ (проверяет сервер): раз в POLL_MS получает список онлайн.
-//   onlineUsers — без самого админа (его маркер рисуется отдельно); onlineCount —
-//   всего онлайн, включая админа; null — не админ (плашка счётчик не показывает).
+// Presence is visible to authenticated app users.
+// - A device reports only while the map is open, visible and GPS quality is good.
+// - Real and simulated coordinates use separate tables; stale sessions expire.
+// - onlineUsers excludes this session; onlineCount includes all active sessions.
 const REPORT_MS = 5_000
 const POLL_MS = 5_000
 const MAX_FIX_AGE_MS = 20_000 // позицию старше — не отправляем
 
 const NO_USERS: OnlineUser[] = []
 
-export function usePresence(position: GPSPosition | null, suspended = false) {
+export function usePresence(position: GPSPosition | null, suspended = false, quality: GpsQuality = 'good') {
   const auth = useAuth()
   const authenticated = auth.status === 'authenticated'
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>(NO_USERS)
   const [onlineCount, setOnlineCount] = useState<number | null>(null)
-  const [admin, setAdmin] = useState(false)
 
   const posRef = useRef<GPSPosition | null>(position)
+  const qualityRef = useRef<GpsQuality>(quality)
   posRef.current = position
+  qualityRef.current = quality
   const errorReported = useRef(false)
   const reportError = (e: unknown, op: string) => {
     if (errorReported.current) return // не засоряем Sentry повторами
@@ -33,33 +33,42 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     Sentry.captureException(e, { tags: { op } })
   }
 
-  // Статус админа читаем из БД при открытии карты (карта размонтируется при смене вкладки).
-  useEffect(() => {
-    if (!PRESENCE_ENABLED || !authenticated) { setAdmin(false); return }
-    let alive = true
-    auth.isAdmin().then((v) => { if (alive) setAdmin(v) }).catch(() => { if (alive) setAdmin(false) })
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authenticated])
-
   // Отправка своей позиции.
   useEffect(() => {
     if (!PRESENCE_ENABLED || !authenticated) return
-    // В режиме GPS Simulator нельзя публиковать ни тестовую, ни последнюю
-    // реальную позицию. Очистка предыдущего presence выполняется при смене
-    // suspended и при размонтировании карты.
-    if (suspended) {
-      removePresenceRemote().catch(() => { /* серверный TTL остаётся страховкой */ })
-      return
-    }
+    // Real GPS writes only to user_presence. Simulator writes only to the
+    // isolated test_user_presence table; switching modes clears the previous one.
     let stopped = false
+    let hasReported = false
+    let reporting = false
+    const report = suspended ? reportTestPresence : reportPresence
+    const removeRemote = suspended ? removeTestPresenceRemote : removePresenceRemote
+    const remove = () => {
+      if (!hasReported) return
+      hasReported = false
+      removeRemote().catch(() => { /* server TTL remains a safety net */ })
+    }
     const tick = () => {
       const p = posRef.current
-      if (stopped || document.visibilityState !== 'visible' || !p) return
-      if (Date.now() - p.timestamp > MAX_FIX_AGE_MS) return
-      reportPresence(p.lat, p.lng, p.heading, p.speed).catch((e) => reportError(e, 'usePresence.report'))
+      if (stopped || document.visibilityState !== 'visible') return
+      if (!p || qualityRef.current !== 'good' || Date.now() - p.timestamp > MAX_FIX_AGE_MS) { remove(); return }
+      if (reporting) return
+      reporting = true
+      report(p.lat, p.lng, p.heading, p.speed)
+        .then(() => {
+          const latestPosition = posRef.current
+          const stillEligible = qualityRef.current === 'good'
+            && latestPosition !== null
+            && Date.now() - latestPosition.timestamp <= MAX_FIX_AGE_MS
+          if (stopped || document.visibilityState !== 'visible' || !stillEligible) {
+            removeRemote().catch(() => { /* TTL remains the fallback */ })
+          } else {
+            hasReported = true
+          }
+        })
+        .catch((e) => reportError(e, suspended ? 'usePresence.reportTest' : 'usePresence.report'))
+        .finally(() => { reporting = false })
     }
-    const remove = () => { removePresenceRemote().catch(() => { /* сервер всё равно протухнет за 30 с */ }) }
     const onVisibility = () => { if (document.visibilityState === 'hidden') remove(); else tick() }
     tick()
     const id = setInterval(tick, REPORT_MS)
@@ -75,13 +84,14 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated, suspended])
 
-  // Список онлайн — только админ.
+  // Poll the opt-in online list for every authenticated app user.
   useEffect(() => {
-    if (!PRESENCE_ENABLED || !authenticated || !admin) { setOnlineUsers(NO_USERS); setOnlineCount(null); return }
+    if (!PRESENCE_ENABLED || !authenticated) { setOnlineUsers(NO_USERS); setOnlineCount(null); return }
     let stopped = false
     const poll = () => {
       if (stopped || document.visibilityState !== 'visible') return
-      fetchOnlineUsers().then((rows) => {
+      const fetchUsers = suspended ? fetchTestOnlineUsers : fetchOnlineUsers
+      fetchUsers().then((rows) => {
         if (stopped) return
         setOnlineUsers(rows.filter((r) => !r.isSelf).map((r) => r.user))
         setOnlineCount(rows.length)
@@ -90,7 +100,7 @@ export function usePresence(position: GPSPosition | null, suspended = false) {
     poll()
     const id = setInterval(poll, POLL_MS)
     return () => { stopped = true; clearInterval(id); setOnlineUsers(NO_USERS); setOnlineCount(null) }
-  }, [authenticated, admin])
+  }, [authenticated, suspended])
 
   const removePresence = async () => { try { await removePresenceRemote() } catch { /* ignore */ } }
   return { onlineUsers, onlineCount, removePresence }

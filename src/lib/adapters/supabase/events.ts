@@ -34,12 +34,28 @@ function notExpiredOrClause(): string {
 
 export const supabaseEventsAdapter: EventsAdapter = {
   async getEventsInBounds(minLat, maxLat, minLng, maxLng): Promise<RoadEvent[]> {
-    const { data, error } = await db.from("road_events").select("*")
-      .gte("lat", minLat).lte("lat", maxLat).gte("lng", minLng).lte("lng", maxLng)
-      .or(notExpiredOrClause()).order("created_at", { ascending: false }).limit(1000)
-    if (error) throw new Error(error.message)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return ((data ?? []) as any[]).map(toEvent)
+    const PAGE_SIZE = 1_000
+    const MAX_PAGES = 10
+    // PostgREST caps each response; fetch stable pages so global refreshes do
+    // not silently truncate the event set at the first 1,000 rows.
+    const rows: unknown[] = []
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const { data, error } = await db.from("road_events").select("*")
+        .gte("lat", minLat).lte("lat", maxLat).gte("lng", minLng).lte("lng", maxLng)
+        .or(notExpiredOrClause())
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+      if (error) throw new Error(error.message)
+      const batch = data ?? []
+      rows.push(...batch)
+      if (batch.length < PAGE_SIZE) return rows.map(toEvent)
+    }
+    Sentry.captureMessage('Event snapshot reached the 10,000 row safety limit', {
+      level: 'warning',
+      tags: { op: 'supabaseEvents.getEventsInBounds' },
+    })
+    return rows.map(toEvent)
   },
   async createEvent(payload: CreateEventPayload): Promise<RoadEvent> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,15 +67,23 @@ export const supabaseEventsAdapter: EventsAdapter = {
     if (error || !data) throw new Error(String(error?.message ?? "Create event failed"))
     return toEvent(data)
   },
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<void> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
+    // Explicit result avoids treating silent legacy RPC returns as success.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (db as any).rpc("vote_on_event", { p_event_id: eventId, p_vote: vote === "yes" })
+    const { data, error } = await (db as any).rpc("vote_on_event_result", { p_event_id: eventId, p_vote: vote === "yes" })
     if (error) throw new Error(String(error.message))
+    if (data === "accepted") return true
+    if (data === "rate_limited" || data === "duplicate" || data === "too_many" || data === "not_found") return false
+    throw new Error("Unexpected vote result from backend")
   },
-  async confirmEventRelevant(eventId: string): Promise<void> {
+  async confirmEventRelevant(eventId: string): Promise<boolean> {
+    // Explicit result distinguishes a real TTL extension from cooldown.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (db as any).rpc("confirm_event_relevant", { p_event_id: eventId })
+    const { data, error } = await (db as any).rpc("confirm_event_relevant_result", { p_event_id: eventId })
     if (error) throw new Error(String(error.message))
+    if (data === "accepted") return true
+    if (data === "cooldown" || data === "not_found") return false
+    throw new Error("Unexpected confirmation result from backend")
   },
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
     // v2.51: вместо полного рефетча таблицы на каждое изменение клиент держит Map строк и применяет к ней

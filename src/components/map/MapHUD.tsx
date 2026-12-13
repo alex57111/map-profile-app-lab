@@ -132,27 +132,28 @@ export function MapHUD({ gps, counts, onlineCount, onGpsRetry }: Props) {
 }
 
 // FAB — перетаскиваемый, полупрозрачный
-interface FABProps { onPress: () => void }
+interface FABProps { onPress: () => void; disabled?: boolean }
 
-export function AddEventFAB({ onPress }: FABProps) {
+export function AddEventFAB({ onPress, disabled = false }: FABProps) {
   const { pos, onPointerDown, onPointerMove, onPointerUp, wasTap } = useDraggable({ x: 0, y: 0 })
 
   return (
     <div
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={(e) => { onPointerUp(); if (wasTap()) onPress() }}
+      onPointerUp={() => { onPointerUp(); if (wasTap() && !disabled) onPress() }}
       style={{
         position: 'absolute',
         bottom: 80 - pos.y,
         left: 16 + pos.x,
         width: 70.2, height: 70.2, borderRadius: '50%', // v2.46: ×1.5 (было 46.8)
-        opacity: 0.7,
+        opacity: disabled ? 0.3 : 0.7,
+        pointerEvents: disabled ? 'none' : 'auto',
         backgroundColor: 'rgba(249,115,22,0.75)',
         border: '1px solid rgba(249,115,22,0.5)',
         color: '#fff', fontSize: 35.1, // v2.46: ×1.5 (было 23.4)
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        cursor: 'grab', zIndex: 500,
+        cursor: disabled ? 'not-allowed' : 'grab', zIndex: 500,
         boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
         WebkitTapHighlightColor: 'transparent',
         userSelect: 'none', WebkitUserSelect: 'none',
@@ -160,7 +161,7 @@ export function AddEventFAB({ onPress }: FABProps) {
         // v2.47: размытие убрано — под кнопкой «+» карта чёткая
       }}
     >
-      ➕
+      <span aria-disabled={disabled}>➕</span>
     </div>
   )
 }

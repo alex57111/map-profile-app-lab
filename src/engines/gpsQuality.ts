@@ -14,7 +14,7 @@ const rank: Record<GpsQuality, number> = { good: 0, poor: 1, none: 2 }
 const worst = (a: GpsQuality, b: GpsQuality): GpsQuality => (rank[a] >= rank[b] ? a : b)
 
 export function gpsQuality(gps: GPSState, now: number): GpsQuality {
-  if (gps.status === 'denied' || gps.status === 'idle') return 'none'
+  if (gps.status === 'denied' || gps.status === 'idle' || gps.status === 'lost' || gps.status === 'error') return 'none'
   const at = gps.lastFixAt
   if (at === undefined) {
     // Фиксов ещё не было: ищем (жёлтый), а если долго — нет связи.
@@ -28,4 +28,10 @@ export function gpsQuality(gps: GPSState, now: number): GpsQuality {
     q = worst(q, acc <= GOOD_ACC_M ? 'good' : acc <= POOR_ACC_M ? 'poor' : 'none')
   }
   return q
+}
+
+
+/** Manual event creation is allowed only with a fresh, accurate GPS fix. */
+export function canCreateManualEvent(gps: GPSState, now: number): boolean {
+  return gps.position !== null && gpsQuality(gps, now) === 'good'
 }

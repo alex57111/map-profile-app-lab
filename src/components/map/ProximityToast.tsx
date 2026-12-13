@@ -85,7 +85,7 @@ export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
       </div>
       {voteError && (
         <div role="alert" style={{ pointerEvents: 'none', marginTop: 6, padding: '5px 8px', borderRadius: 6, background: COLORS.bgCard, color: COLORS.error, fontSize: FONT.xs }}>
-          Голос не принят. Повторите через 30 секунд или проверьте соединение.
+          Голос не принят: возможно, он уже учтён или действует ограничение частоты.
         </div>
       )}
     </div>
