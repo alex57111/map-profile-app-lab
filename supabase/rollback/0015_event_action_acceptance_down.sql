@@ -136,3 +136,8 @@ end;
 $$;
 
 grant execute on function public.confirm_event_relevant(uuid) to authenticated;
+
+-- Restore the pre-migration ACL/search_path state for legacy functions.
+grant execute on function public.vote_on_event(uuid, boolean) to public, anon, authenticated;
+grant execute on function public.confirm_event_relevant(uuid) to public, anon, authenticated;
+alter function public.assert_real_user() reset search_path;
