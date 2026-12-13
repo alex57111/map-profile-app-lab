@@ -2,7 +2,7 @@
 // побочных эффектов: фильтр фиксов, пространственный индекс, автомат
 // "пересечение радиуса внутрь". Строится РЯДОМ с useEventsAhead и его не
 // заменяет — подключение и откат на старый хук см. useProximityAlerts.ts.
-import { haversineMetres, bearingDeg } from '../haversine'
+import { haversineMetres, bearingDeg } from '../haversine.ts'
 
 export interface GeoEvent { id: string; lat: number; lng: number; heading?: number }
 export interface Fix {
