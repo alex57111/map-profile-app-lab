@@ -5,7 +5,7 @@ import type { EventAlert } from '../../hooks/useEventsAhead'
 
 interface Props {
   alerts: EventAlert[]
-  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<void>
+  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<boolean>
   onDismiss: () => void
 }
 
@@ -14,6 +14,7 @@ const AUTO_DISMISS_MS = 8_000
 export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
   const [progress, setProgress] = useState(100)
   const [voted, setVoted] = useState(false)
+  const [voteError, setVoteError] = useState(false)
   const [alertKey, setAlertKey] = useState(0)
 
   // Сброс при новом алерте
@@ -21,6 +22,7 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
     if (alerts.length === 0) { setProgress(100); setVoted(false); return }
     setProgress(100)
     setVoted(false)
+    setVoteError(false)
     setAlertKey((k) => k + 1)
 
     const start = Date.now()
@@ -54,7 +56,12 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
   const handleVote = async (vote: 'yes' | 'no') => {
     if (voted) return
     setVoted(true)
-    await onVote(first.event.id, vote)
+    const accepted = await onVote(first.event.id, vote)
+    if (!accepted) {
+      setVoted(false)
+      setVoteError(true)
+      return
+    }
     setTimeout(onDismiss, 500)
   }
 
@@ -174,6 +181,12 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
               <span style={{ fontSize: 24 }}>👎</span> Нет
             </button>
           </div>
+
+          {voteError && (
+            <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+              Голос не принят. Повторите через 30 секунд или проверьте соединение.
+            </div>
+          )}
 
           {/* Счётчик голосов + количество доп. событий */}
           <div style={{
