@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { COLORS, FONT, SPACING, RADIUS } from '../ui/tokens'
 import { EVENT_TYPE_CONFIG } from '../../types/event'
 import type { EventAlert } from '../../hooks/useEventsAhead'
