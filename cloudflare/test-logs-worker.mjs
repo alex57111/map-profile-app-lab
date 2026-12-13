@@ -54,7 +54,6 @@ function sanitizeEntry(value) {
     action: value.action.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100),
   }
   if (typeof value.screen === 'string') {
-    // Keep only a short pathname; discard query strings and fragments.
     const path = value.screen.split(/[?#]/, 1)[0].slice(0, 80)
     if (path.startsWith('/')) entry.screen = path
   }
@@ -83,7 +82,6 @@ async function rateLimit(request, env) {
 }
 
 async function dispatchReport(env) {
-  // Coalesce bursts: one immediate GitHub report run per short window.
   if (!env.GITHUB_DISPATCH_TOKEN) return false
   const recent = await env.TEST_LOGS.get(REPORT_DISPATCH_KEY)
   if (recent) return false
@@ -112,7 +110,7 @@ async function dispatchReport(env) {
   }
 }
 
-async function ingest(request, env) {
+async function ingest(request, env, ctx) {
   const origin = request.headers.get('Origin')
   if (origin !== ALLOWED_ORIGIN) return json({ error: 'origin_not_allowed' }, 403)
   const length = Number(request.headers.get('Content-Length') || 0)
@@ -147,8 +145,9 @@ async function ingest(request, env) {
     })
   }))
 
-  const reportDispatched = await dispatchReport(env)
-  return json({ accepted: entries.length, receivedAt, reportDispatched }, 202, origin)
+  // Persist the events before responding; trigger the slower GitHub report in background.
+  ctx.waitUntil(dispatchReport(env))
+  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true }, 202, origin)
 }
 
 async function readReport(env) {
@@ -178,7 +177,7 @@ async function readReport(env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS' && url.pathname === '/ingest') return cors(request)
     if (request.method === 'GET' && url.pathname === '/health') {
@@ -186,7 +185,7 @@ export default {
     }
     if (request.method === 'POST' && url.pathname === '/ingest') {
       if (!env.TEST_LOGS) return json({ error: 'kv_binding_missing' }, 503, request.headers.get('Origin'))
-      return ingest(request, env)
+      return ingest(request, env, ctx)
     }
     if (request.method === 'GET' && url.pathname === '/report') {
       const expected = env.REPORT_TOKEN
