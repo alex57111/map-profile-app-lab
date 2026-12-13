@@ -9,7 +9,7 @@ The isolated Cloudflare Pages project is `map-profile-app-lab-preview`.
 - The Pages **production** environment remains `VITE_USE_SUPABASE=false`; production deployments are disabled.
 - The Lab GitHub Pages staging workflow remains in Mock mode and cannot synchronize events between devices. Use only the Cloudflare Preview URL for two-device Telegram tests.
 - The app uses the existing `road_events` table, `create_road_event` RPC and existing `notify-event` Edge Function. Events created in this preview are persistent in the shared test database and may be posted by the configured Telegram bot to the existing group/topics.
-- GPS Simulator mode allows event creation, voting and confirmations using simulated coordinates. Simulated driver presence writes only to the isolated `test_user_presence` table and never to real `user_presence`; the online list remains admin-only.
+- GPS Simulator mode allows event creation, voting and confirmations using simulated coordinates. Simulated driver presence writes only to the isolated `test_user_presence` table and never to real `user_presence`; the online list is visible to authenticated Telegram users; the caller's own session is filtered from the returned markers.
 - The browser only receives the Supabase anon/publishable key. Never put service-role keys or Telegram bot tokens in Vite variables.
 
 ## Manual test
