@@ -18,3 +18,19 @@
 npm install
 npm run dev
 ```
+
+## Тестовые логи (Cloudflare Worker)
+
+Развёртывание Worker выполняется вручную через GitHub Actions:
+**Actions → deploy-test-logs-worker → Run workflow**.
+
+Для workflow нужен только GitHub Actions Secret `CLOUDFLARE_API_TOKEN`.
+Cloudflare Account ID уже задан в workflow и не является секретом.
+
+Перед первым развёртыванием обязательно сверить ID KV namespace в
+`cloudflare/wrangler.toml` с namespace `map-profile-test-logs` в Cloudflare.
+Не запускать deploy, пока совпадение не подтверждено: Worker использует
+этот namespace для хранения тестовых событий.
+
+Секреты `REPORT_TOKEN` и `GITHUB_DISPATCH_TOKEN` задаются отдельно
+в настройках Cloudflare Worker; их значения нельзя коммитить в репозиторий.
