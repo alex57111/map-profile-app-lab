@@ -15,6 +15,18 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
 
+  // Realtime — доставка изменений с минимальной задержкой. После собственных
+  // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
+  const refreshEvents = useCallback(async (reason: string) => {
+    try {
+      const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
+      setEvents(fresh)
+      recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
+    } catch (e) {
+      Sentry.captureException(e, { tags: { op: 'useMapEvents.refreshEvents', reason } })
+    }
+  }, [eventsAdapter, refreshEvents])
+
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
@@ -22,14 +34,16 @@ export function useMapEvents(_bounds: MapBounds | null) {
       setEvents(all)
     })
     unsubRef.current = unsub
+    void refreshEvents('screenOpen')
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
     return () => { unsub(); unsubRef.current = null }
-  }, [eventsAdapter])
+  }, [eventsAdapter, refreshEvents])
 
   const createEvent = useCallback(async (payload: CreateEventPayload): Promise<void> => {
     setCreating(true)
     try {
       const created = await eventsAdapter.createEvent(payload)
+      await refreshEvents('afterCreate')
       notifyEventCreated(created.id, created.lat, created.lng)
     } catch (e) {
       Sentry.captureException(e, {
@@ -43,12 +57,13 @@ export function useMapEvents(_bounds: MapBounds | null) {
     } finally {
       setCreating(false)
     }
-  }, [eventsAdapter, authStatus])
+  }, [eventsAdapter, authStatus, refreshEvents])
 
   const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<void> => {
     try {
       await eventsAdapter.voteOnEvent(eventId, vote)
-      // Два «нет» подряд скрывают событие — заодно убираем его сообщение из группы.
+      await refreshEvents('afterVote')
+      // Два «нет» подряд переводят событие в expired — синхронизируем Telegram.
       syncEventPosts()
     } catch (e) {
       Sentry.captureException(e, {
@@ -57,12 +72,13 @@ export function useMapEvents(_bounds: MapBounds | null) {
       })
       throw e
     }
-  }, [eventsAdapter])
+  }, [eventsAdapter, refreshEvents])
 
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
   const confirmEventRelevant = useCallback(async (eventId: string): Promise<void> => {
     try {
       await eventsAdapter.confirmEventRelevant(eventId)
+      await refreshEvents('afterConfirm')
     } catch (e) {
       Sentry.captureException(e, {
         tags: { op: 'useMapEvents.confirmEventRelevant' },
