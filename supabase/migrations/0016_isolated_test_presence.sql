@@ -30,7 +30,9 @@ security definer
 set search_path = public
 as $$
 begin
-  perform public.assert_real_user();
+  if auth.uid() is null then
+    raise exception 'Not authenticated';
+  end if;
 
   if p_lat is null or p_lng is null
      or p_lat not between -90 and 90
