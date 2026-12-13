@@ -68,7 +68,11 @@ export function usePresence(position: GPSPosition | null, suspended = false, qua
       reporting = true
       report(p.lat, p.lng, p.heading, p.speed)
         .then(() => {
-          if (stopped || document.visibilityState !== 'visible') {
+          const latestPosition = posRef.current
+          const stillEligible = qualityRef.current === 'good'
+            && latestPosition !== null
+            && Date.now() - latestPosition.timestamp <= MAX_FIX_AGE_MS
+          if (stopped || document.visibilityState !== 'visible' || !stillEligible) {
             removeRemote().catch(() => { /* TTL remains the fallback */ })
           } else {
             hasReported = true
