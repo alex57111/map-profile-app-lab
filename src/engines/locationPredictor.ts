@@ -72,5 +72,6 @@ export function predictPosition(
     speed,
     accuracy: Math.min(5_000, lastFix.accuracy + uncertaintyGrowth),
     timestamp: now,
+    timestampOrigin: 'estimated',
   }
 }
