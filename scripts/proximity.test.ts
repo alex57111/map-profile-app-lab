@@ -104,4 +104,22 @@ assert.equal(
   'poor GPS accuracy must not create false close-range alerts',
 )
 
-console.log('proximity: 8 scenarios passed')
+// Exact 20m circle is direction-independent: north, east, south and west
+// all trigger equally, while points just outside the radius do not.
+const metresToLat = (m: number) => m / 110_574
+const metresToLng = (m: number) => m / 111_320
+const cardinalEvents = [
+  { id: 'north', lat: metresToLat(19), lng: 0 },
+  { id: 'east', lat: 0, lng: metresToLng(19) },
+  { id: 'south', lat: -metresToLat(19), lng: 0 },
+  { id: 'west', lat: 0, lng: -metresToLng(19) },
+  { id: 'outside', lat: metresToLat(21), lng: 0 },
+]
+const cardinalHits = findNearbyEvents(cardinalEvents, { lat: 0, lng: 0, accuracy: 3 }, 20)
+assert.deepEqual(
+  cardinalHits.map((hit) => hit.event.id).sort(),
+  ['east', 'north', 'south', 'west'],
+  'the 20m alert radius is circular and independent of movement direction',
+)
+
+console.log('proximity: 9 scenarios passed')
