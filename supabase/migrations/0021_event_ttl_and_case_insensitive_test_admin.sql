@@ -13,6 +13,7 @@ declare
   v_is_admin boolean;
   v_recent_votes integer;
   v_prev boolean;
+  v_has_prev boolean := false;
   v_event_type text;
   v_ttl_mins integer;
 begin
@@ -47,7 +48,8 @@ begin
   where ev.event_id = p_event_id
     and ev.user_id = auth.uid();
 
-  if found and v_prev = p_vote then
+  v_has_prev := found;
+  if v_has_prev and v_prev = p_vote then
     return 'duplicate';
   end if;
 
@@ -55,7 +57,7 @@ begin
     insert into public.vote_rate_log (user_id) values (auth.uid());
   end if;
 
-  if found then
+  if v_has_prev then
     if v_prev then
       update public.road_events as e
       set positive_votes = greatest(0, e.positive_votes - 1)
