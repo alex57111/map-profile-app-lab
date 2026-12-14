@@ -3,6 +3,8 @@ export interface GPSPosition extends Coords {
   heading: number; speed: number; accuracy: number; timestamp: number
   /** Selected provider, for diagnostics only. */
   source?: string
+  /** Distinguishes provider measurement time from client receipt or derived time. */
+  timestampOrigin?: 'provider' | 'received' | 'simulated' | 'estimated'
 }
 export type GPSStatus = 'idle' | 'acquiring' | 'active' | 'lost' | 'denied' | 'error'
 export interface GPSState {
