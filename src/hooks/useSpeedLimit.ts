@@ -61,8 +61,8 @@ export function useSpeedLimit(position: GPSPosition | null): number | null {
   const requestGenerationRef = useRef(0)
 
   useEffect(() => {
-    const generation = ++requestGenerationRef.current
     if (!position || !Number.isFinite(position.accuracy) || position.accuracy > 50) {
+      requestGenerationRef.current += 1
       if (timerRef.current) clearTimeout(timerRef.current)
       timerRef.current = null
       lastKeyRef.current = ''
@@ -72,6 +72,7 @@ export function useSpeedLimit(position: GPSPosition | null): number | null {
 
     const key = geohashApprox(position.lat, position.lng)
     if (key === lastKeyRef.current) return
+    const generation = ++requestGenerationRef.current
     lastKeyRef.current = key
 
     // Дебаунс 2 сек чтобы не спамить API при быстрой езде.
@@ -83,7 +84,6 @@ export function useSpeedLimit(position: GPSPosition | null): number | null {
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
-      requestGenerationRef.current += 1
     }
   }, [position?.lat, position?.lng, position?.accuracy])
 
