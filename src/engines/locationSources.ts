@@ -38,7 +38,7 @@ function fromTelegram(data: TelegramLocationData): Omit<LocationFix, 'source'> {
 
 export class TelegramLocationSource implements LocationSource {
   readonly id = 'telegram'
-  private timer: ReturnType<typeof setTimeout> | null = null
+  private timer: ReturnType<typeof setInterval> | null = null
   private running = false
   private inFlight = false
   private generation = 0
@@ -56,6 +56,7 @@ export class TelegramLocationSource implements LocationSource {
       return
     }
     void this.poll(this.generation)
+    this.timer = setInterval(() => { void this.poll(this.generation) }, 2_000)
   }
 
   private async poll(generation: number): Promise<void> {
@@ -80,7 +81,6 @@ export class TelegramLocationSource implements LocationSource {
     } finally {
       if (generation === this.generation) {
         this.inFlight = false
-        if (this.running) this.timer = setTimeout(() => { void this.poll(generation) }, 2_000)
       }
     }
   }
@@ -88,7 +88,7 @@ export class TelegramLocationSource implements LocationSource {
   stop(): void {
     this.running = false
     this.generation += 1
-    if (this.timer) clearTimeout(this.timer)
+    if (this.timer) clearInterval(this.timer)
     this.timer = null
     this.inFlight = false
   }
