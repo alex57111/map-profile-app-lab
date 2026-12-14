@@ -1,10 +1,9 @@
 import type { VoteValue } from "../../../types/event"
 
 export const VOTE_WINDOW_MS = 10 * 60_000
-export const VOTE_COOLDOWN_MS = 30_000
 export const MAX_VOTES_PER_WINDOW = 20
 
-export type MockVoteStatus = "accepted" | "rate_limited" | "duplicate" | "too_many"
+export type MockVoteStatus = "accepted" | "duplicate" | "too_many"
 
 export interface MockVoteDecision {
   status: MockVoteStatus
@@ -20,7 +19,7 @@ interface EvaluateMockVoteInput {
   now: number
 }
 
-/** Mirrors migration 0012_vote_silent_30s.sql for the local-only adapter. */
+/** Mirrors the current Lab vote policy: no global cooldown; duplicates are idempotent. */
 export function evaluateMockVote(input: EvaluateMockVoteInput): MockVoteDecision {
   const { isAdmin, vote, previousVote, now } = input
   if (isAdmin) {
@@ -28,19 +27,16 @@ export function evaluateMockVote(input: EvaluateMockVoteInput): MockVoteDecision
   }
 
   const recent = input.recentVoteTimestamps.filter((time) => time > now - VOTE_WINDOW_MS)
-  if (recent.some((time) => time > now - VOTE_COOLDOWN_MS)) {
-    return { status: "rate_limited", recordRateLimit: false, nextRateTimestamps: recent }
+  // Repeating the same vote is an idempotent acknowledgement, not a failed vote.
+  // It must not consume the rolling quota or keep the proximity alert stuck open.
+  if (previousVote === vote) {
+    return { status: "duplicate", recordRateLimit: false, nextRateTimestamps: recent }
   }
   if (recent.length >= MAX_VOTES_PER_WINDOW) {
     return { status: "too_many", recordRateLimit: false, nextRateTimestamps: recent }
   }
 
-  // SQL records the attempt before checking whether it duplicates the current vote.
-  const nextRateTimestamps = [...recent, now]
-  if (previousVote === vote) {
-    return { status: "duplicate", recordRateLimit: true, nextRateTimestamps }
-  }
-  return { status: "accepted", recordRateLimit: true, nextRateTimestamps }
+  return { status: "accepted", recordRateLimit: true, nextRateTimestamps: [...recent, now] }
 }
 
 export interface MockVotableEvent {

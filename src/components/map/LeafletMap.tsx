@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react"
 import { getMapZoomPref, setMapZoomPref, getZoomOffset, setZoomOffset } from "../../lib/settings"
 import { autoZoom } from "../../engines/autoZoom"
+import type { GpsQuality } from "../../engines/gpsQuality"
 import type { CSSProperties } from "react"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
@@ -95,6 +96,7 @@ export const clampZoom = (z: number) => Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_
 
 interface Props {
   position: GPSPosition | null
+  gpsQuality?: GpsQuality
   events: RoadEvent[]
   onlineUsers: OnlineUser[]
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
@@ -116,7 +118,7 @@ interface Props {
 const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
-  position, events, onlineUsers, osmCameras = [],
+  position, gpsQuality = "none", events, onlineUsers, osmCameras = [],
   autoCenter, simulationMode = false, simulationFollow = false, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
@@ -124,6 +126,8 @@ export function LeafletMap({
   const internalMapRef = useRef<L.Map | null>(null)
   const mapRef = externalMapRef ?? internalMapRef
   const ownMarkerRef = useRef<L.Marker | null>(null)
+  const lastHeadingRef = useRef(0)
+  const gpsArrowColor = gpsQuality === "good" ? "#16A34A" : gpsQuality === "poor" ? "#EAB308" : "#DC2626"
   const clusterGroupRef = useRef<MCGroup>(null)
   const eventMarkersRef = useRef<Map<string, L.Marker>>(new Map())
   const osmMarkersRef = useRef<Map<string, L.Marker>>(new Map())
@@ -151,6 +155,11 @@ export function LeafletMap({
   // onRouteClick.
   const onMapClickRef = useRef(onMapClick)
   onMapClickRef.current = onMapClick
+  // Keep the map's long-lived moveend listener connected to the latest
+  // callback. Without this ref, it captures the initial GPS TEST=false
+  // callback and simulation position never follows subsequent map drags.
+  const onMapMoveRef = useRef(onMapMove)
+  onMapMoveRef.current = onMapMove
 
   // Инициализация карты
   useEffect(() => {
@@ -202,7 +211,10 @@ export function LeafletMap({
       recordTestLog({ category: "map", action: "map_tap", screen: "map" })
       onMapClickRef.current(e.latlng.lat, e.latlng.lng)
     })
-    map.on("moveend", () => { const c = map.getCenter(); onMapMove?.({ lat: c.lat, lng: c.lng }) })
+    map.on("moveend", () => {
+      const c = map.getCenter()
+      onMapMoveRef.current?.({ lat: c.lat, lng: c.lng })
+    })
     map.on("zoomend", () => {
       recordTestLog({ category: "map", action: "map_zoom_changed", screen: "map", details: { zoom: map.getZoom(), source: autoZoom.isProgrammatic() ? "programmatic" : "user" } })
       onZoomChange?.(map.getZoom())
@@ -256,11 +268,19 @@ export function LeafletMap({
       }
       return
     }
-    if (!map || !position) return
+    if (!map) return
+    if (!position) {
+      // Keep the last known marker visible, but turn it red when GPS is lost.
+      if (ownMarkerRef.current) {
+        ownMarkerRef.current.setIcon(arrowSvg(lastHeadingRef.current, gpsArrowColor, OWN_ARROW_SIZE))
+      }
+      return
+    }
+    lastHeadingRef.current = position.heading
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
       ownMarkerRef.current = L.marker(latlng, {
-        icon: arrowSvg(position.heading, undefined, OWN_ARROW_SIZE), zIndexOffset: 1000, interactive: false,
+        icon: arrowSvg(position.heading, gpsArrowColor, OWN_ARROW_SIZE), zIndexOffset: 1000, interactive: false,
       }).addTo(map)
     } else {
       ownMarkerRef.current.setLatLng(latlng)
@@ -302,7 +322,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position, simulationMode, simulationFollow]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, simulationMode, simulationFollow, gpsArrowColor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {

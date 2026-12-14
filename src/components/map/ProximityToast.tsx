@@ -1,98 +1,73 @@
 import { useEffect, useState } from 'react'
-import { COLORS, FONT, SPACING, RADIUS, SAFE_TOP } from '../ui/tokens'
+import { COLORS, FONT, SPACING, RADIUS } from '../ui/tokens'
 import { EVENT_TYPE_CONFIG } from '../../types/event'
 import type { ProximityAlert } from '../../hooks/useProximityAlerts'
 
 interface Props {
   alerts: ProximityAlert[]
   onVote: (eventId: string, vote: 'yes' | 'no') => Promise<boolean>
-  onDismiss: () => void
+  onDismiss: (eventId?: string) => void
 }
 
-// Неблокирующий тост (заход 37): без затемнения карты, тапы проходят сквозь
-// всё, кроме самой карточки. Заменяет EventAheadAlert, пока новый модуль
-// работает; при сбое LocationScreen показывает старый EventAheadAlert.
 export function ProximityToast({ alerts, onVote, onDismiss }: Props) {
   const [voted, setVoted] = useState(false)
   const [voteError, setVoteError] = useState(false)
   const first = alerts[0]
   const firstId = first?.event.id
+
   useEffect(() => { setVoted(false); setVoteError(false) }, [firstId])
-
   if (!first) return null
-  const cfg = EVENT_TYPE_CONFIG[first.event.type]
-  const d = first.distanceM
-  const dist = d < 50 ? `${Math.round(d)} м`
-    : d < 1000 ? `${Math.round(d / 10) * 10} м`
-    : `${(d / 1000).toFixed(1)} км`
-  const distColor = d < 100 ? COLORS.error : d < 200 ? COLORS.warning : COLORS.textPrimary
 
-  const vote = async (v: 'yes' | 'no') => {
+  const cfg = EVENT_TYPE_CONFIG[first.event.type]
+  const distance = first.distanceM
+  const dist = distance < 50 ? `${Math.round(distance)} м`
+    : distance < 1000 ? `${Math.round(distance / 10) * 10} м`
+    : `${(distance / 1000).toFixed(1)} км`
+
+  const vote = async (value: 'yes' | 'no') => {
     if (voted) return
     setVoted(true)
-    const accepted = await onVote(first.event.id, v)
-    if (!accepted) {
-      setVoted(false)
-      setVoteError(true)
-      return
-    }
+    const accepted = await onVote(first.event.id, value)
+    if (!accepted) { setVoted(false); setVoteError(true); return }
     setVoteError(false)
-    setTimeout(onDismiss, 500)
+    onDismiss(first.event.id)
   }
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      style={{
-        position: 'absolute',
-        top: `calc(${SAFE_TOP} + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px) + 12px)`,
-        left: SPACING.md, right: SPACING.md,
-        zIndex: 450, pointerEvents: 'none',
-        display: 'flex', justifyContent: 'center',
-      }}
-    >
-      <div style={{
-        pointerEvents: 'auto',
-        display: 'flex', alignItems: 'center', gap: SPACING.sm,
-        maxWidth: 420, width: '100%',
-        padding: `${SPACING.sm}px ${SPACING.md}px`,
-        backgroundColor: COLORS.mapOverlayHd,
-        border: `2px solid ${cfg.color}`,
-        borderRadius: RADIUS.lg,
-        boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
-        backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
+    <div role="alertdialog" aria-modal="true" aria-live="assertive" style={{
+      position: 'absolute', inset: 0, zIndex: 600, display: 'flex',
+      alignItems: 'center', justifyContent: 'center', padding: SPACING.md,
+      background: 'rgba(0,0,0,0.48)',
+    }}>
+      <section style={{
+        width: '100%', maxWidth: 460, padding: SPACING.lg,
+        background: COLORS.bgCard, border: `2px solid ${cfg.color}`,
+        borderRadius: RADIUS.xl, boxShadow: '0 16px 48px rgba(0,0,0,0.7)',
+        textAlign: 'center',
       }}>
-        <span style={{ fontSize: 30, lineHeight: 1 }}>{cfg.icon}</span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: FONT.xs, fontWeight: 800, letterSpacing: 1.5, color: cfg.color }}>
-            {first.dir === 'ahead' ? 'ВПЕРЕДИ' : 'РЯДОМ'}
-          </div>
-          <div style={{ fontSize: FONT.md, fontWeight: 700, color: COLORS.textPrimary, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {cfg.label}{first.count > 1 ? ` ×${first.count}` : ''}
-            {alerts.length > 1 ? ` · +${alerts.length - 1}` : ''}
-          </div>
+        <div style={{ fontSize: 56, lineHeight: 1.1, marginBottom: SPACING.sm }}>{cfg.icon}</div>
+        <div style={{ color: cfg.color, fontSize: FONT.xs, fontWeight: 800, letterSpacing: 2 }}>
+          {first.dir === 'ahead' ? 'ВПЕРЕДИ' : 'РЯДОМ'}
         </div>
-        <div style={{ fontSize: FONT.xl, fontWeight: 800, color: distColor, fontVariantNumeric: 'tabular-nums' }}>
-          {dist}
+        <div style={{ color: COLORS.textPrimary, fontSize: FONT.xl, fontWeight: 800, marginTop: 6 }}>{cfg.label}</div>
+        <div style={{ color: distance < 100 ? COLORS.error : COLORS.textPrimary, fontSize: 34, fontWeight: 800, fontVariantNumeric: 'tabular-nums', margin: '8px 0' }}>{dist}</div>
+        {first.event.description && <div style={{ color: COLORS.textSecond, fontSize: FONT.sm, marginBottom: SPACING.sm }}>{first.event.description}</div>}
+        <div style={{ color: COLORS.textSecond, fontSize: FONT.xs, marginBottom: SPACING.md }}>
+          👍 {first.event.positiveVotes} · 👎 {first.event.negativeVotes}
+          {alerts.length > 1 ? ` · В очереди ещё ${alerts.length - 1}` : ''}
         </div>
-        <button onClick={() => void vote('yes')} disabled={voted} aria-label="Подтвердить"
-          style={{ ...btn, opacity: voted ? 0.4 : 1 }}>👍</button>
-        <button onClick={() => void vote('no')} disabled={voted} aria-label="Не подтвердилось"
-          style={{ ...btn, opacity: voted ? 0.4 : 1 }}>👎</button>
-        <button onClick={onDismiss} aria-label="Закрыть"
-          style={{ ...btn, color: COLORS.textSecond }}>✕</button>
-      </div>
-      {voteError && (
-        <div role="alert" style={{ pointerEvents: 'none', marginTop: 6, padding: '5px 8px', borderRadius: 6, background: COLORS.bgCard, color: COLORS.error, fontSize: FONT.xs }}>
-          Голос не принят: возможно, он уже учтён или действует ограничение частоты.
+        <div style={{ display: 'flex', gap: SPACING.sm }}>
+          <button onClick={() => void vote('yes')} disabled={voted} style={{ ...voteButton, flex: 1, color: COLORS.success, borderColor: COLORS.success, background: 'rgba(22,163,74,0.14)', opacity: voted ? 0.55 : 1 }}>👍 Есть</button>
+          <button onClick={() => void vote('no')} disabled={voted} style={{ ...voteButton, flex: 1, color: COLORS.error, borderColor: COLORS.error, background: 'rgba(220,38,38,0.14)', opacity: voted ? 0.55 : 1 }}>👎 Нет</button>
         </div>
-      )}
+        {voteError && <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginTop: SPACING.sm }}>Голос не принят сервером. Алерт остаётся до успешного подтверждения.</div>}
+      </section>
     </div>
   )
 }
 
-const btn = {
-  background: 'none', border: 'none', fontSize: 20, padding: 6,
-  cursor: 'pointer', WebkitTapHighlightColor: 'transparent', color: COLORS.textPrimary,
+const voteButton = {
+  minHeight: 54, padding: '12px 16px', border: '2px solid',
+  borderRadius: RADIUS.lg, fontSize: FONT.base, fontWeight: 800,
+  cursor: 'pointer', WebkitTapHighlightColor: 'transparent',
 } as const

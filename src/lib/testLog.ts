@@ -22,10 +22,13 @@ let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
 let flushTimer: ReturnType<typeof setTimeout> | undefined
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryAttempt = 0
 
 const SAFE_DETAIL_KEYS = new Set([
+  'accuracyM', 'fixAgeMs', 'eventCount', 'candidateCount', 'queueCount', 'alertRadiusM', 'nearest1Id', 'nearest1Type', 'nearest1DistanceM', 'nearest1NorthM', 'nearest1EastM', 'nearest2Id', 'nearest2Type', 'nearest2DistanceM', 'nearest2NorthM', 'nearest2EastM', 'nearest3Id', 'nearest3Type', 'nearest3DistanceM', 'nearest3NorthM', 'nearest3EastM', 'decision', 'reason', 'simulated', 'displayedEventId',
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
-  'durationMs', 'distanceBand', 'target', 'count', 'status', 'source',
+  'durationMs', 'distanceBand', 'target', 'count', 'status', 'source', 'eventId', 'vote', 'backendMode',
   'errorType',
 ])
 
@@ -69,8 +72,27 @@ export function getPendingTestLogCount(): number {
   return pendingEntries.length
 }
 
+function getTransportEndpoint(): string {
+  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (configured) return configured
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')) {
+    return `${window.location.origin}/api/test-logs`
+  }
+  return ''
+}
+
 export function isTestLogTransportConfigured(): boolean {
-  return Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)
+  return Boolean(getTransportEndpoint())
+}
+
+function scheduleRetry(): void {
+  if (retryTimer || pendingEntries.length === 0) return
+  const delay = Math.min(30_000, 1_000 * (2 ** Math.min(retryAttempt, 5)))
+  retryAttempt += 1
+  retryTimer = setTimeout(() => {
+    retryTimer = undefined
+    void flushTestLog()
+  }, delay)
 }
 
 function scheduleFlush(): void {
@@ -107,7 +129,7 @@ export function recordTestLog(input: TestLogInput): void {
 }
 
 export async function flushTestLog(): Promise<void> {
-  const endpoint = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  const endpoint = getTransportEndpoint()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
   if (flushTimer) clearTimeout(flushTimer)
   flushTimer = undefined
@@ -117,24 +139,29 @@ export async function flushTestLog(): Promise<void> {
   try {
     const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ schemaVersion: 1, entries: batch }),
       mode: 'cors',
       credentials: 'omit',
       keepalive: true,
     })
     if (!response.ok) throw new Error(`Test log upload failed: ${response.status}`)
+    const acknowledgement = await response.json() as { accepted?: number }
+    if (acknowledgement.accepted !== batch.length) throw new Error('Test log batch was not fully acknowledged')
     const sentIds = new Set(batch.map((entry) => entry.id))
     pendingEntries = pendingEntries.filter((entry) => !sentIds.has(entry.id))
     persistEntries(PENDING_KEY, pendingEntries)
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
     uploaded = true
+    retryAttempt = 0
   } catch {
-    // Keep the queue for the next event or a manual retry. Never block app usage.
+    // Keep the durable local queue and retry automatically with bounded backoff.
   } finally {
     flushInProgress = false
-    // Drain queued events in bounded batches without creating one request per event.
-    if (uploaded && pendingEntries.length > 0) void flushTestLog()
+    if (pendingEntries.length > 0) {
+      if (uploaded) void flushTestLog()
+      else scheduleRetry()
+    }
   }
 }
 
@@ -142,7 +169,10 @@ export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
   if (flushTimer) clearTimeout(flushTimer)
+  if (retryTimer) clearTimeout(retryTimer)
   flushTimer = undefined
+  retryTimer = undefined
+  retryAttempt = 0
   try {
     localStorage.removeItem(STORAGE_KEY)
     localStorage.removeItem(PENDING_KEY)
@@ -207,13 +237,16 @@ export function initTestLogCapture(): () => void {
   }
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') void flushTestLog()
+    else if (document.visibilityState === 'visible') void flushTestLog()
   }
+  const onOnline = () => { void flushTestLog() }
   const onPageHide = () => { void flushTestLog() }
 
   document.addEventListener('click', onClick, true)
   document.addEventListener('pointerdown', onPointerDown, true)
   document.addEventListener('pointerup', onPointerUp, true)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('online', onOnline)
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
@@ -224,6 +257,7 @@ export function initTestLogCapture(): () => void {
     document.removeEventListener('pointerdown', onPointerDown, true)
     document.removeEventListener('pointerup', onPointerUp, true)
     document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('online', onOnline)
     window.removeEventListener('error', onWindowError)
     window.removeEventListener('unhandledrejection', onUnhandledRejection)
     window.removeEventListener('pagehide', onPageHide)

@@ -1,5 +1,5 @@
 
-import type { EventsAdapter } from "../interface"
+import type { EventsAdapter, VoteResult } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { EVENT_TYPE_CONFIG } from "../../../types/event"
 import { mockAuthAdapter } from "./auth"
@@ -103,7 +103,7 @@ export const mockEventsAdapter: EventsAdapter = {
     return event
   },
 
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<VoteResult> {
     await delay(150)
     const stored = localStorage.getItem("mock_user_profile")
     const userId = stored ? JSON.parse(stored).id : "anon"
@@ -112,6 +112,9 @@ export const mockEventsAdapter: EventsAdapter = {
     if (!votesStore.has(userId)) votesStore.set(userId, new Map())
     const userVotes = votesStore.get(userId)!
     const now = Date.now()
+    const ev = eventsStore.find((event) => event.id === eventId)
+    if (!ev) return "not_found"
+
     const decision = evaluateMockVote({
       isAdmin,
       vote,
@@ -121,20 +124,15 @@ export const mockEventsAdapter: EventsAdapter = {
     })
 
     if (decision.recordRateLimit) voteRateLog.set(userId, decision.nextRateTimestamps)
-    if (decision.status === "rate_limited" || decision.status === "duplicate") return false
-    if (decision.status === "too_many") {
-      throw new Error("Too many votes, try again later")
-    }
+    if (decision.status === "duplicate") return "duplicate"
+    if (decision.status === "too_many") return "too_many"
 
     // SQL upserts the latest vote, but counters are cumulative: changing a vote
     // does not decrement the previous counter.
     userVotes.set(eventId, vote)
-    const ev = eventsStore.find((e) => e.id === eventId)
-    if (!ev) return false
-
     applyMockVoteToEvent(ev, vote, isAdmin, now)
     notifySubscribers()
-    return true
+    return "accepted"
   },
 
   async confirmEventRelevant(eventId: string): Promise<boolean> {

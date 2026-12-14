@@ -13,6 +13,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const { events: eventsAdapter } = useAdapters()
   const { status: authStatus } = useAuth()
   const [events, setEvents] = useState<RoadEvent[]>([])
+  const [eventsLoaded, setEventsLoaded] = useState(false)
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
   const eventRevisionRef = useRef(0)
@@ -26,6 +27,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
       // A newer Realtime update wins over a snapshot that started earlier.
       if (revisionAtStart !== eventRevisionRef.current) return fresh
       setEvents(fresh)
+      setEventsLoaded(true)
       recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
       return fresh
     } catch (e) {
@@ -40,6 +42,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
     const unsub = eventsAdapter.subscribeToEvents((all) => {
       eventRevisionRef.current += 1
       setEvents(all)
+      setEventsLoaded(true)
     })
     unsubRef.current = unsub
     void refreshEvents('screenOpen')
@@ -69,11 +72,13 @@ export function useMapEvents(_bounds: MapBounds | null) {
 
   const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<boolean> => {
     try {
-      const accepted = await eventsAdapter.voteOnEvent(eventId, vote)
-      if (!accepted) {
-        recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
-        return false
-      }
+      const result = await eventsAdapter.voteOnEvent(eventId, vote)
+      recordTestLog({ category: 'business', action: 'event_vote_result', details: {
+        eventId, vote, result, backendMode: import.meta.env.VITE_USE_SUPABASE === 'true' ? 'supabase' : 'mock',
+      } })
+      // A duplicate is already a committed vote by this user. Acknowledge it
+      // locally so the alert can close; it does not increment server counters.
+      if (result !== 'accepted' && result !== 'duplicate') return false
       // The RPC result is authoritative. Refresh is a UI consistency fallback,
       // not a condition for reporting a committed vote as accepted.
       await refreshEvents('afterVote')
@@ -104,7 +109,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
     }
   }, [eventsAdapter, refreshEvents])
 
-  return { events, createEvent, voteOnEvent, confirmEventRelevant, creating }
+  return { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating }
 }
 
 export function boundsFromCenter(center: Coords, radiusKm = 5): MapBounds {

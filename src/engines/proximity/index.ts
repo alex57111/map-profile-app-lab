@@ -22,6 +22,26 @@ export interface ProximityConfig {
 }
 export interface Hit<E> { event: E; distanceM: number; dir: 'ahead' | 'near' }
 
+/**
+ * Direct close-range check, independent of heading and approach history.
+ * Every accepted GPS fix is checked so an event already within 20m is not
+ * missed because a previous road-matched/display fix was stale.
+ */
+export function findNearbyEvents<E extends GeoEvent>(
+  events: readonly E[],
+  fix: Pick<Fix, 'lat' | 'lng' | 'accuracy'>,
+  radiusM: number,
+): Hit<E>[] {
+  if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lng) ||
+      !Number.isFinite(fix.accuracy) || fix.accuracy > DEFAULT_CFG.maxAccuracyM ||
+      !Number.isFinite(radiusM) || radiusM <= 0) return []
+
+  return events
+    .map((event) => ({ event, distanceM: haversineMetres(fix.lat, fix.lng, event.lat, event.lng), dir: 'near' as const }))
+    .filter((hit) => Number.isFinite(hit.distanceM) && hit.distanceM <= radiusM)
+    .sort((a, b) => a.distanceM - b.distanceM)
+}
+
 export const DEFAULT_CFG: ProximityConfig = {
   radiusM: 500, hysteresisM: 100, maxAccuracyM: 50, maxJumpSpeed: 70,
   fovDeg: 35, minHeadingSpeed: 1.5, pollMarginS: 2.5,
@@ -107,7 +127,7 @@ export class ProximityEngine<E extends GeoEvent> {
     this.cfg = cfg
   }
 
-  /** После паузы/возврата в приложение: следующий фикс — "первое появление", без алертов. */
+  /** Сбрасывает историю движения; следующий реальный фикс заново оценивает близкие события. */
   resync() { this.state.clear(); this.last = null; this.rejects = 0 }
 
   /** 'reject' — фикс отброшен; 'first' — нет непрерывной истории; 'continuing' — продолжение трека. */
@@ -133,7 +153,8 @@ export class ProximityEngine<E extends GeoEvent> {
 
   private direction(f: Fix, e: E): 'ahead' | 'near' | null {
     if (f.heading == null || !Number.isFinite(f.heading) || f.speed < this.cfg.minHeadingSpeed) return 'near'
-    if (e.heading != null && angleDiff(e.heading, f.heading) > 45) return null // встречное направление
+    // Event heading is advisory only: stale or missing metadata must never suppress proximity alerts.
+    if (e.heading != null && angleDiff(e.heading, f.heading) > 45) return 'near'
     return angleDiff(bearingDeg(f.lat, f.lng, e.lat, e.lng), f.heading) <= this.cfg.fovDeg ? 'ahead' : 'near'
   }
 
@@ -153,15 +174,18 @@ export class ProximityEngine<E extends GeoEvent> {
           // подходом извне: дальше сработает проверка пересечения.
           s = { armed: true, prevD: R + H + 1 }
           this.state.set(event.id, s)
-        } else if (options.triggerOnFirstFix && d <= R) {
-          // GPS Simulator должен проверять и уже находящиеся рядом события:
-          // это тестовая позиция, а не восстановление реального GPS-трека.
+        } else if (
+          (options.triggerOnFirstFix && mode === 'first' && d <= R) ||
+          (mode === 'continuing' && !known && d <= R)
+        ) {
+          // Alert both for events near the first valid fix and for newly created
+          // events that appear inside the radius while GPS tracking is already active.
           s = { armed: false, prevD: d }
           this.state.set(event.id, s)
           const dir = this.direction(f, event)
           if (dir) hits.push({ event, distanceM: d, dir })
         } else {
-          // В обычном режиме старт внутри R или новое событие рядом — молча.
+          // Событие вне радиуса ожидает пересечения порога.
           this.state.set(event.id, { armed: d > R, prevD: d })
           continue
         }

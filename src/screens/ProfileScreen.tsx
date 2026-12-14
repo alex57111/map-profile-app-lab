@@ -21,7 +21,7 @@ export function ProfileScreen() {
   const [adminPassword, setAdminPassword] = useState('')
   const [isAdmin, setIsAdmin] = useState(false)
   // v2.50: при неверном пароле ошибка не показывается — кнопка просто выглядит неактивной, пока не начнут вводить заново.
-  const [adminFailed, setAdminFailed] = useState(false)
+  const [adminMessage, setAdminMessage] = useState<{ text: string; success: boolean } | null>(null)
   const [adminLoading, setAdminLoading] = useState(false)
 
   const user = auth.status === 'authenticated' ? auth.user : null
@@ -51,20 +51,25 @@ export function ProfileScreen() {
   }
 
   async function handleBecomeAdmin() {
-    if (!adminPassword || adminLoading) return
+    if (!adminPassword.trim() || adminLoading) return
     setAdminLoading(true)
-    setAdminFailed(false)
-    // Пароль читаем в локальную переменную и сразу чистим поле/стейт —
-    // нигде, кроме этого запроса, значение не сохраняется (ни в
-    // localStorage, ни в контексте auth).
-    const pwd = adminPassword
-    setAdminPassword('')
+    setAdminMessage(null)
+    const pwd = adminPassword.trim()
     try {
       await auth.becomeAdmin(pwd)
+      const confirmed = await auth.isAdmin()
+      if (!confirmed) throw new Error('Admin status was not confirmed by the server')
       setIsAdmin(true)
+      setAdminPassword('')
+      setAdminMessage({ text: lang === 'ru' ? 'Вы вошли как админ!' : 'You are now an admin.', success: true })
     } catch (e) {
-      // Причину (неверный пароль / нет входа) намеренно не показываем и не логируем.
-      setAdminFailed(true)
+      const message = e instanceof Error ? e.message : ''
+      const text = /invalid request/i.test(message)
+        ? (lang === 'ru' ? 'Пароль введён неверно.' : 'Incorrect password.')
+        : /telegram login required|not authenticated/i.test(message)
+          ? (lang === 'ru' ? 'Сначала войдите через Telegram.' : 'Sign in through Telegram first.')
+          : (lang === 'ru' ? 'Сервер не подтвердил вход. Проверьте соединение и повторите.' : 'The server did not confirm sign-in. Check the connection and try again.')
+      setAdminMessage({ text, success: false })
     } finally {
       setAdminLoading(false)
     }
@@ -155,26 +160,42 @@ export function ProfileScreen() {
                 >
                   {lang === "ru" ? "Выйти" : "Log out"}
                 </button>
+                {adminMessage?.success && (
+                  <div role="status" aria-live="polite" style={{ color: COLORS.success, fontSize: FONT.sm, fontWeight: 600 }}>
+                    {adminMessage.text}
+                  </div>
+                )}
               </div>
             ) : (
               <>
                 <div style={{ display: "flex", gap: SPACING.xs }}>
                   <input
-                    type="password"
+                    type="text"
                     autoComplete="off"
                     value={adminPassword}
-                    onChange={(e) => { setAdminPassword(e.target.value); setAdminFailed(false) }}
+                    aria-label={lang === 'ru' ? 'Пароль администратора' : 'Administrator password'}
+                    onChange={(e) => { setAdminPassword(e.target.value); setAdminMessage(null) }}
                     onKeyDown={(e) => { if (e.key === "Enter") void handleBecomeAdmin() }}
                     style={{ flex: 1, padding: "8px 10px", backgroundColor: isDark ? COLORS.bgElevated : "#EBEBEB", border: `1px solid ${border}`, borderRadius: RADIUS.sm, color: textPrimary, fontSize: 16, outline: "none" }}
                   />
                   <button
                     onClick={() => void handleBecomeAdmin()}
-                    disabled={adminLoading || !adminPassword || adminFailed}
-                    style={{ padding: "8px 14px", backgroundColor: COLORS.accent, color: "#F0F0F0", border: "none", borderRadius: RADIUS.sm, fontSize: FONT.xs, fontWeight: 600, cursor: adminLoading || !adminPassword || adminFailed ? "default" : "pointer", opacity: adminLoading || !adminPassword || adminFailed ? 0.6 : 1, whiteSpace: "nowrap" }}
+                    disabled={adminLoading || !adminPassword.trim()}
+                    style={{ padding: "8px 14px", backgroundColor: COLORS.accent, color: "#F0F0F0", border: "none", borderRadius: RADIUS.sm, fontSize: FONT.xs, fontWeight: 600, cursor: adminLoading || !adminPassword.trim() ? "default" : "pointer", opacity: adminLoading || !adminPassword.trim() ? 0.6 : 1, whiteSpace: "nowrap" }}
                   >
                     {adminLoading ? (lang === "ru" ? "..." : "...") : "GO"}
                   </button>
                 </div>
+                {adminMessage && (
+                  <div role={adminMessage.success ? 'status' : 'alert'} aria-live="polite" style={{
+                    marginTop: SPACING.sm, padding: '9px 11px', borderRadius: RADIUS.sm,
+                    color: adminMessage.success ? COLORS.success : COLORS.error,
+                    backgroundColor: adminMessage.success ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)',
+                    fontSize: FONT.sm, fontWeight: 600,
+                  }}>
+                    {adminMessage.text}
+                  </div>
+                )}
               </>
             )}
           </div>

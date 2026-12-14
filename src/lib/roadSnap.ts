@@ -1,6 +1,6 @@
 // Заход 64: привязка точки к ближайшей дороге (OSRM `nearest`, тот же публичный сервер, что и маршруты).
-// Используется при создании события: GPS/тап дают разброс 5–30 м, событие «встаёт» на проезжую часть.
-// Любой сбой/таймаут/далеко от дороги → возвращаем null, вызывающий код использует исходную точку.
+// Used for event creation and display-only GPS road alignment. Callers must
+// decide whether a failed match is acceptable; event creation never saves an unsnapped point.
 import type { Coords } from '../types/geo'
 
 export interface SnapResult { lat: number; lng: number; distanceM: number; roadName: string | null }

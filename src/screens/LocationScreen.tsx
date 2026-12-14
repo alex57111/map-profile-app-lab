@@ -1,10 +1,10 @@
 
-import { useEffect, useCallback, useState, useRef } from "react"
+import { useEffect, useCallback, useState, useRef, useMemo } from "react"
 import type { CSSProperties } from "react"
 import L from "leaflet"
 import { LeafletMap, RecenterButton, MAP_MIN_ZOOM, MAP_MAX_ZOOM, clampZoom } from "../components/map/LeafletMap"
 import { AddEventSheet } from "../components/map/AddEventSheet"
-import { snapToRoad } from "../lib/roadSnap"
+import { snapToRoad, type SnapResult } from "../lib/roadSnap"
 import { EventDetailSheet } from "../components/map/EventDetailSheet"
 import { EventAheadAlert } from "../components/map/EventAheadAlert"
 import { MapHUD, AddEventFAB, ZoomControls } from "../components/map/MapHUD"
@@ -29,6 +29,7 @@ import { useNearbyEventCounts } from "../hooks/useNearbyEventCounts"
 import { loadLastFix } from "../lib/lastFix"
 import { useEventsAhead } from "../hooks/useEventsAhead"
 import { useProximityAlerts } from "../hooks/useProximityAlerts"
+import { useRoadSnappedPosition } from "../hooks/useRoadSnappedPosition"
 import { ProximityToast } from "../components/map/ProximityToast"
 import { useSpeedLimit } from "../hooks/useSpeedLimit"
 import { useRoute, type Route } from "../hooks/useRoute"
@@ -65,15 +66,15 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
-  // Расчётная позиция допустима только для отображения карты и скорости.
-  // Все геозоны, события, присутствие и маршруты продолжают получать gps.position.
-  const mapDisplayPosition = gps.position ?? gps.estimatedPosition ?? null
+  // Road matching is display-only. GPS TEST keeps its exact simulated coordinate;
+  // all proximity, speed, presence and route calculations use the raw GPS fix.
+  const mapDisplayPosition = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
   const gpsRef = useRef(gps)
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
   authStatusRef.current = authStatus
   const currentGpsQuality = gpsQuality(gps, Date.now())
-  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
+  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now(), gps.simulated)
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
@@ -141,6 +142,13 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   useEffect(() => {
     if (gateState !== 'granted' || !isInsideTelegram() || sessionHomePromptChecked) return
     sessionHomePromptChecked = true
+    const platform = getTelegramWebApp()?.platform
+    // Temporary mobile UX stub: do not interrupt the map with an
+    // "Add to home screen?" modal on iOS/Android Telegram clients.
+    if (platform === 'ios' || platform === 'android') {
+      setHomePromptOpen(false)
+      return
+    }
     let alive = true
     checkHomeScreenStatus().then((status) => {
       if (alive && (status === 'missed' || status === 'unknown')) setHomePromptOpen(true)
@@ -201,17 +209,22 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [mapCenter, setMapCenter] = useState<Coords>(startCenter)
   const [zoom, setZoom] = useState(14)
 
-  const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
+  const { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
-  const combinedEvents = [...events, ...osmZones]
+  const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])
   // Оповещения о событиях (заход 37). Основной — новый модуль
   // useProximityAlerts (срабатывание по пересечению радиуса). Старый
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
   // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
   // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  const proximity = useProximityAlerts(gps.position, combinedEvents, gps.simulated)
-  const legacy = useEventsAhead(gps.position, proximity.failed ? combinedEvents : NO_EVENTS)
+  // Proximity checks use the newest raw accepted fix, not the debounced
+  // road-snapped display marker. The latter can lag behind by several metres
+  // while its map-matching request is throttled; that lag can suppress a 20m alert.
+  // GPS TEST and real GPS therefore use the same authoritative position stream.
+  const proximityPosition = gps.position
+  const proximity = useProximityAlerts(proximityPosition, combinedEvents, gps.simulated, eventsLoaded)
+  const legacy = useEventsAhead(proximityPosition, proximity.failed ? combinedEvents : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
   const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
   const speedLimit = useSpeedLimit(gps.position)
@@ -353,38 +366,75 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     type: EventType,
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
-  ) => {
-    const hasGoodGps = () => authStatusRef.current === 'authenticated' && canCreateManualEvent(gpsRef.current, Date.now())
-    if (!hasGoodGps()) {
-      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_not_good' } })
-      return
+  ): Promise<boolean> => {
+    const hasValidFix = () => authStatusRef.current === 'authenticated' &&
+      canCreateManualEvent(gpsRef.current, Date.now(), gpsRef.current.simulated)
+    if (!hasValidFix()) {
+      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_or_telegram_auth_not_ready' } })
+      return false
     }
-    recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
+    recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type, source: gpsRef.current.simulated ? 'simulator' : 'gps' } })
     try {
-      // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
-      const snapped = await snapToRoad(coords)
-      if (!hasGoodGps()) {
-        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
-        return
+      // Every event coordinate must resolve to a mapped road, including GPS TEST.
+      // Keep the same bounded 200m policy in both modes: never persist an
+      // unsnapped point in a yard, forest, building or water.
+      const snappedStart = await snapToRoad(coords, 200)
+      if (!snappedStart) {
+        recordTestLog({
+          category: 'business',
+          action: 'event_create_failed',
+          screen: 'map',
+          details: { eventType: type, source: gpsRef.current.simulated ? 'simulator' : 'gps', result: 'road_not_found_or_snap_unavailable' },
+        })
+        return false
       }
-      const at = snapped ?? coords
+
+      let snappedEnd: SnapResult | undefined
+      if (type === 'speed_zone') {
+        if (!Number.isFinite(options?.endLat) || !Number.isFinite(options?.endLng)) {
+          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_missing' } })
+          return false
+        }
+        const result = await snapToRoad({ lat: options!.endLat!, lng: options!.endLng! }, 200)
+        if (!result) {
+          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_road_not_found' } })
+          return false
+        }
+        snappedEnd = result
+      }
+
+      if (!hasValidFix()) {
+        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
+        return false
+      }
+      recordTestLog({
+        category: 'business',
+        action: 'event_road_snap_succeeded',
+        screen: 'map',
+        details: {
+          eventType: type,
+          source: gpsRef.current.simulated ? 'simulator' : 'gps',
+          startOffsetM: Math.round(snappedStart.distanceM),
+          startRoad: snappedStart.roadName,
+          endOffsetM: snappedEnd ? Math.round(snappedEnd.distanceM) : null,
+        },
+      })
       await createEvent({
-        type, lat: at.lat, lng: at.lng,
+        type, lat: snappedStart.lat, lng: snappedStart.lng,
         description: options?.description,
         heading: options?.heading,
-        endLat: options?.endLat,
-        endLng: options?.endLng,
+        endLat: snappedEnd?.lat,
+        endLng: snappedEnd?.lng,
         zoneLimitKmh: options?.zoneLimitKmh,
       })
     } catch (e) {
-      // useMapEvents.createEvent уже отправляет ошибку в Sentry и ре-бросает её —
-      // здесь просто не даём sheet закрыться, чтобы пользователь видел, что
-      // создание не удалось, и мог повторить попытку.
       recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'error' } })
-      return
+      Sentry.captureException(e, { tags: { op: 'LocationScreen.handleCreateEvent' } })
+      return false
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
+    return true
   }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
@@ -465,7 +515,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     ? (currentGpsQuality === 'good' ? gps.position : null)
     : gps.estimatedPosition
   const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
-  const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
+  // A queued alert is modal and must not be hidden by map sheets or route selection.
+  const alertVisible = alerts.length > 0
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
 
@@ -497,6 +548,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     <div style={wrapStyle}>
       <LeafletMap
         position={mapDisplayPosition}
+        gpsQuality={currentGpsQuality}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
         events={combinedEvents}

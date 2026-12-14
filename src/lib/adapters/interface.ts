@@ -16,10 +16,12 @@ export interface AuthAdapter {
   leaveAdmin(): Promise<void>
 }
 
+export type VoteResult = 'accepted' | 'duplicate' | 'rate_limited' | 'too_many' | 'not_found'
+
 export interface EventsAdapter {
   getEventsInBounds(minLat: number, maxLat: number, minLng: number, maxLng: number): Promise<RoadEvent[]>
   createEvent(payload: CreateEventPayload): Promise<RoadEvent>
-  voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean>
+  voteOnEvent(eventId: string, vote: VoteValue): Promise<VoteResult>
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
   confirmEventRelevant(eventId: string): Promise<boolean>
   subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void
