@@ -113,17 +113,16 @@ export class GPSEngine {
     this.stopped = false
     this.lastRawAt = Date.now()
     this.inTelegram = isInsideTelegram()
-    // В Telegram запускаем оба независимых источника сразу из пользовательского
-    // действия. На Android LocationManager может вернуть один фикс и затем
-    // повторять его без реального обновления; ожидание его полного отказа
-    // оставляло приложение без живого browser GPS. Web Geolocation использует
-    // разрешение ОС/WebView и работает параллельно с Telegram bridge.
-    if (this.inTelegram) {
+    // Browser Geolocation запускается сразу из пользовательского действия во
+    // всех Telegram-клиентах. На Android Telegram LocationManager известен
+    // нестабильным обновлением координат после первого фикса, поэтому там
+    // используем WebView/OS fused location как основной источник. На iOS и
+    // остальных клиентах сохраняем Telegram bridge параллельно как fallback.
+    const telegramPlatform = getTelegramWebApp()?.platform
+    if (this.inTelegram && telegramPlatform !== 'android') {
       void this.tryStartTelegram()
-      this.startBrowserWatch()
-    } else {
-      this.startBrowserWatch()
     }
+    this.startBrowserWatch()
     this.watchdogId = setInterval(() => this.watchdog(), WATCHDOG_MS)
     document.addEventListener('visibilitychange', this.onResume)
     try { getTelegramWebApp()?.onEvent('activated', this.onResume) } catch { /* старый клиент */ }
