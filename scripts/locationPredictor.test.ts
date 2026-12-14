@@ -16,4 +16,10 @@ assert.equal(predictPosition(base, 20_001), null, 'prediction stops after max ag
 assert.equal(predictPosition(base, 9_999), null, 'future fix is rejected')
 assert.ok(Math.abs((predictPosition({ ...base, speed: 0 }, 11_000)?.lng ?? 0) - base.lng) < 1e-8, 'stationary fix does not drift')
 
+const previousMovingFix: GPSPosition = { ...base, lng: base.lng - 0.00014, speed: 0, timestamp: 9_000 }
+const currentMovingFix: GPSPosition = { ...base, speed: 0, timestamp: 10_000 }
+const derivedMotion = predictPosition(currentMovingFix, 11_000, previousMovingFix)
+assert.ok(derivedMotion && derivedMotion.lng > currentMovingFix.lng, 'movement is derived from consecutive fixes when device speed is unavailable')
+assert.ok((derivedMotion?.speed ?? 0) > 1, 'derived speed is exposed in metres per second')
+
 console.log('locationPredictor: 5 checks passed')
