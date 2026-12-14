@@ -77,9 +77,9 @@ export class TelegramLocationSource implements LocationSource {
         else this.onError?.({ source: this.id, message: 'Telegram пока не вернул координаты', recoverable: true })
       }
     } finally {
-      this.inFlight = false
-      if (this.running && generation === this.generation) {
-        this.timer = setTimeout(() => { void this.poll(generation) }, 2_000)
+      if (generation === this.generation) {
+        this.inFlight = false
+        if (this.running) this.timer = setTimeout(() => { void this.poll(generation) }, 2_000)
       }
     }
   }
