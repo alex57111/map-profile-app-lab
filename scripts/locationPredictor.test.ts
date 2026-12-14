@@ -10,7 +10,7 @@ const base: GPSPosition = {
 const moved = predictPosition(base, 11_000)
 assert.ok(moved)
 assert.ok(moved.lng > base.lng, 'eastbound movement advances longitude')
-assert.equal(moved.lat, base.lat)
+assert.ok(Math.abs(moved.lat - base.lat) < 1e-8, 'eastbound movement keeps latitude effectively unchanged')
 assert.ok(moved.accuracy > base.accuracy, 'uncertainty grows with prediction age')
 assert.equal(predictPosition(base, 20_001), null, 'prediction stops after max age')
 assert.equal(predictPosition(base, 9_999), null, 'future fix is rejected')
