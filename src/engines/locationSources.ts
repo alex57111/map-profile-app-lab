@@ -145,6 +145,13 @@ export class BrowserLocationSource implements LocationSource {
       this.permissionStatus?.removeEventListener('change', this.onPermissionChange)
       this.permissionStatus = status
       this.denied = status.state === 'denied'
+      if (this.denied) {
+        this.onError?.({
+          source: this.id,
+          message: 'Доступ к геолокации запрещён в настройках браузера',
+          recoverable: false,
+        })
+      }
       status.addEventListener('change', this.onPermissionChange)
     } catch {
       // Safari/WebView may not expose geolocation permission queries.
