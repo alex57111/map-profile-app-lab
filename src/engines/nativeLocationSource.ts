@@ -26,6 +26,7 @@ export class CapacitorLocationSource implements LocationSource {
   private watchId: string | null = null
   private generation = 0
   private running = false
+  private probeInFlight = false
   private onFix?: (fix: LocationFix) => void
   private onError?: (error: LocationSourceError) => void
 
@@ -87,6 +88,48 @@ export class CapacitorLocationSource implements LocationSource {
         message: error instanceof Error ? error.message : 'Не удалось запустить нативную геолокацию',
         recoverable: true,
       })
+    }
+  }
+
+  async probe(): Promise<void> {
+    if (!this.running || this.probeInFlight || !Capacitor.isNativePlatform()) return
+    this.probeInFlight = true
+    const generation = this.generation
+    try {
+      const permission = await Geolocation.checkPermissions()
+      if (permission.location !== 'granted') {
+        this.onError?.({
+          source: this.id,
+          message: 'Разрешение на геолокацию отключено в настройках устройства',
+          recoverable: false,
+        })
+        return
+      }
+      const position = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 5_000,
+      })
+      if (!this.running || generation !== this.generation) return
+      this.onFix?.({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
+        heading: position.coords.heading,
+        speed: position.coords.speed,
+        timestamp: position.timestamp || Date.now(),
+        source: this.id,
+      })
+    } catch (error) {
+      if (this.running && generation === this.generation) {
+        this.onError?.({
+          source: this.id,
+          message: error instanceof Error ? error.message : 'Не удалось проверить нативную геолокацию',
+          recoverable: true,
+        })
+      }
+    } finally {
+      this.probeInFlight = false
     }
   }
 
