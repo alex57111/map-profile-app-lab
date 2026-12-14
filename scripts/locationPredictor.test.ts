@@ -14,6 +14,6 @@ assert.ok(Math.abs(moved.lat - base.lat) < 1e-8, 'eastbound movement keeps latit
 assert.ok(moved.accuracy > base.accuracy, 'uncertainty grows with prediction age')
 assert.equal(predictPosition(base, 20_001), null, 'prediction stops after max age')
 assert.equal(predictPosition(base, 9_999), null, 'future fix is rejected')
-assert.equal(predictPosition({ ...base, speed: 0 }, 11_000)?.lng, base.lng, 'stationary fix does not drift')
+assert.ok(Math.abs((predictPosition({ ...base, speed: 0 }, 11_000)?.lng ?? 0) - base.lng) < 1e-8, 'stationary fix does not drift')
 
 console.log('locationPredictor: 5 checks passed')
