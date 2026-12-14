@@ -366,27 +366,56 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     }
     recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type, source: gpsRef.current.simulated ? 'simulator' : 'gps' } })
     try {
-      let at = coords
-      // GPS TEST is intentionally exact: no network road matching and no coordinate drift.
-      // Real user-selected points must be snapped to a road; never silently save a house/yard point.
-      if (!gpsRef.current.simulated) {
-        const snapped = await snapToRoad(coords, 200)
-        if (!snapped) {
-          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'road_not_found' } })
+      // Every event coordinate must resolve to a mapped road, including GPS TEST.
+      // Keep the same bounded 200m policy in both modes: never persist an
+      // unsnapped point in a yard, forest, building or water.
+      const snappedStart = await snapToRoad(coords, 200)
+      if (!snappedStart) {
+        recordTestLog({
+          category: 'business',
+          action: 'event_create_failed',
+          screen: 'map',
+          details: { eventType: type, source: gpsRef.current.simulated ? 'simulator' : 'gps', result: 'road_not_found_or_snap_unavailable' },
+        })
+        return false
+      }
+
+      let snappedEnd: Coords | undefined
+      if (type === 'speed_zone') {
+        if (!Number.isFinite(options?.endLat) || !Number.isFinite(options?.endLng)) {
+          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_missing' } })
           return false
         }
-        at = { lat: snapped.lat, lng: snapped.lng }
+        const result = await snapToRoad({ lat: options!.endLat!, lng: options!.endLng! }, 200)
+        if (!result) {
+          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_road_not_found' } })
+          return false
+        }
+        snappedEnd = { lat: result.lat, lng: result.lng }
       }
+
       if (!hasValidFix()) {
         recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
         return false
       }
+      recordTestLog({
+        category: 'business',
+        action: 'event_road_snap_succeeded',
+        screen: 'map',
+        details: {
+          eventType: type,
+          source: gpsRef.current.simulated ? 'simulator' : 'gps',
+          startOffsetM: Math.round(snappedStart.distanceM),
+          startRoad: snappedStart.roadName,
+          endOffsetM: snappedEnd ? Math.round(haversineMetres(options!.endLat!, options!.endLng!, snappedEnd.lat, snappedEnd.lng)) : undefined,
+        },
+      })
       await createEvent({
-        type, lat: at.lat, lng: at.lng,
+        type, lat: snappedStart.lat, lng: snappedStart.lng,
         description: options?.description,
         heading: options?.heading,
-        endLat: options?.endLat,
-        endLng: options?.endLng,
+        endLat: snappedEnd?.lat,
+        endLng: snappedEnd?.lng,
         zoneLimitKmh: options?.zoneLimitKmh,
       })
     } catch (e) {
