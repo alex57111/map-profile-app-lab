@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { COLORS, FONT, SPACING, RADIUS } from '../ui/tokens'
 import { EVENT_TYPE_CONFIG } from '../../types/event'
 import type { EventAlert } from '../../hooks/useEventsAhead'
+import { recordTestLog } from '../../lib/testLog'
 
 interface Props {
   alerts: EventAlert[]
@@ -14,7 +15,13 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
   const [voteError, setVoteError] = useState(false)
   const first = alerts[0]
   const firstId = first?.event.id
-  useEffect(() => { setVoted(false); setVoteError(false) }, [firstId])
+  useEffect(() => {
+    setVoted(false)
+    setVoteError(false)
+    if (firstId) recordTestLog({ category: 'gps', action: 'gps_alert_displayed', details: {
+      eventId: firstId, queueCount: alerts.length,
+    } })
+  }, [firstId, alerts.length])
   if (!first) return null
 
   const cfg = EVENT_TYPE_CONFIG[first.event.type]
@@ -25,7 +32,13 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
   const vote = async (value: 'yes' | 'no') => {
     if (voted) return
     setVoted(true)
+    recordTestLog({ category: 'business', action: 'event_vote_ui_clicked', details: {
+      eventId: first.event.id, vote: value,
+    } })
     const accepted = await onVote(first.event.id, value)
+    recordTestLog({ category: 'gps', action: 'gps_alert_vote_ack', details: {
+      eventId: first.event.id, vote: value, result: accepted ? 'acknowledged' : 'rejected',
+    } })
     if (!accepted) { setVoted(false); setVoteError(true); return }
     setVoteError(false)
     onDismiss(first.event.id)
@@ -36,8 +49,10 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
       position: 'absolute', inset: 0, zIndex: 600, display: 'flex',
       alignItems: 'center', justifyContent: 'center', padding: SPACING.md,
       background: 'rgba(0,0,0,0.48)',
-    }}>
-      <section style={{ width: '100%', maxWidth: 460, padding: SPACING.lg,
+    }} onClick={() => recordTestLog({ category: 'ui', action: 'gps_alert_backdrop_tap', details: {
+      eventId: first.event.id, result: 'kept_open_until_vote',
+    } })}>
+      <section onClick={(event) => event.stopPropagation()} style={{ width: '100%', maxWidth: 460, padding: SPACING.lg,
         background: COLORS.bgCard, border: `2px solid ${cfg.color}`,
         borderRadius: RADIUS.xl, boxShadow: '0 16px 48px rgba(0,0,0,0.7)', textAlign: 'center' }}>
         <div style={{ fontSize: 56 }}>{cfg.icon}</div>
