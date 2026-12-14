@@ -72,8 +72,17 @@ export function getPendingTestLogCount(): number {
   return pendingEntries.length
 }
 
+function getTransportEndpoint(): string {
+  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (configured) return configured
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')) {
+    return `${window.location.origin}/api/test-logs`
+  }
+  return ''
+}
+
 export function isTestLogTransportConfigured(): boolean {
-  return Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)
+  return Boolean(getTransportEndpoint())
 }
 
 function scheduleRetry(): void {
@@ -120,7 +129,7 @@ export function recordTestLog(input: TestLogInput): void {
 }
 
 export async function flushTestLog(): Promise<void> {
-  const endpoint = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  const endpoint = getTransportEndpoint()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
   if (flushTimer) clearTimeout(flushTimer)
   flushTimer = undefined
