@@ -42,8 +42,7 @@ export function setMapZoomPref(z: number): void {
   try { localStorage.setItem(ZOOM_KEY, String(z)) } catch { /* приватный режим — не критично */ }
 }
 
-// Радиус срабатывания Proximity Alerts, м (заход 37). Пока без UI — читается
-// при открытии Карты; по умолчанию 500.
+// Радиус ближнего предупреждения, м. Alert fires at 20m; 15m hysteresis rearms at 35m.
 const PROX_R_KEY = 'app_proximity_radius_m'
 export function getProximityRadius(): number {
   // Close-range confirmation alert: show at approximately 20 metres.
