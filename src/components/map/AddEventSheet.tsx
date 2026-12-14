@@ -38,7 +38,7 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
       heading: userHeading, // сохраняем направление водителя
     })
     if (!created) {
-      setCreateError("Не удалось создать событие. Проверьте вход через Telegram и наличие дороги рядом с точкой.")
+      setCreateError("Не удалось привязать точку к дороге в пределах 200 м. Проверьте соединение и выберите точку ближе к дороге.")
       return
     }
     onClose()
@@ -57,7 +57,7 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
       description: `Зона ${speedLimit} км/ч`,
     })
     if (!created) {
-      setCreateError("Не удалось создать зону. Проверьте вход через Telegram и наличие дороги рядом с точкой.")
+      setCreateError("Не удалось привязать обе точки зоны к дороге в пределах 200 м. Проверьте соединение и выберите участок ближе к дороге.")
       return
     }
     onClose()
