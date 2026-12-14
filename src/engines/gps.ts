@@ -96,7 +96,7 @@ export class GPSEngine {
 
   private staleReported = false
   private inTelegram = false
-  private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null; timestamp: number }>>()
+  private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null; timestamp: number; timestampOrigin: 'provider' | 'received' }>>()
   private selectedSource: string | null = null
   private readonly opts: Required<GPSEngineOptions>
 
@@ -128,6 +128,7 @@ export class GPSEngine {
           heading: fix.heading,
           speed: fix.speed,
           timestamp: fix.timestamp,
+          timestampOrigin: fix.timestampOrigin,
         }, fix.source)
       },
       (error) => this.handleSourceError(error),
@@ -148,7 +149,8 @@ export class GPSEngine {
     this.lastRawAt = Date.now()
     this.lastBrowserProbeAt = 0
     this.lastNativeProbeAt = 0
-    // Возобновляем только источники, которые могли приостановиться в фоне.
+    // Restart every provider so Telegram's one-shot poll runs immediately too.
+    void this.sourceManager?.restart('telegram')
     void this.sourceManager?.restart('browser')
     void this.sourceManager?.restart('capacitor-native')
   }
@@ -253,6 +255,7 @@ export class GPSEngine {
   private emit(fix: {
     latitude: number; longitude: number; accuracy: number
     heading: number | null; speed: number | null; timestamp: number
+    timestampOrigin: 'provider' | 'received'
   }, source: string): void {
     const { latitude, longitude, heading, speed } = fix
     // Мусорные координаты (NaN/вне диапазона) — отбрасываем до всего остального.
@@ -342,6 +345,7 @@ export class GPSEngine {
       lat: this.kalman.lat, lng: this.kalman.lng, heading: smoothHeading,
       speed: motion.speed,
       accuracy: selectedAccuracy, timestamp: selected.receivedAt, source: selected.source,
+      timestampOrigin: selectedFix.timestampOrigin,
     }
     this.lastMotionPosition = pos
     this.lastEmitTime = now
