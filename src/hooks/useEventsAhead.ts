@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { eventsAhead, haversineMetres, type EventAhead } from "../engines/haversine"
+import { haversineMetres } from "../engines/haversine"
 import type { RoadEvent } from "../types/event"
 import type { GPSPosition } from "../types/geo"
 import { Sentry } from "../lib/sentry"
@@ -11,12 +11,6 @@ function alertDistanceM(speedKmh: number): number {
   return 700
 }
 
-function angleDiff(a: number, b: number): number {
-  const diff = Math.abs(a - b) % 360
-  return Math.min(diff, 360 - diff)
-}
-
-const HEADING_FILTER_DEG = 45
 export interface EventAlert { event: RoadEvent; distanceM: number }
 
 export function useEventsAhead(
@@ -43,13 +37,16 @@ export function useEventsAhead(
     try {
       const speedKmh = Math.max(0, position.speed * 3.6)
       const lookAheadM = alertDistanceM(speedKmh)
-      const alertableEvents = events.filter((event) => event.type !== "speed_zone")
-      const ahead: EventAhead<RoadEvent>[] = eventsAhead(
-        position.lat, position.lng, position.heading, alertableEvents, lookAheadM, 35,
-      )
-      const candidates = ahead.filter(({ event }) =>
-        event.heading == null || angleDiff(event.heading, position.heading) <= HEADING_FILTER_DEG,
-      )
+      // Fallback preserves the all-events guarantee: heading metadata is advisory
+      // and must not suppress an alert for an event physically within range.
+      const candidates = events
+        .filter((event) => event.type !== "speed_zone")
+        .map((event) => ({
+          event,
+          distanceM: haversineMetres(position.lat, position.lng, event.lat, event.lng),
+        }))
+        .filter((item) => item.distanceM <= lookAheadM)
+        .sort((a, b) => a.distanceM - b.distanceM)
       const candidateIds = new Set(candidates.map(({ event }) => event.id))
 
       for (const id of [...dismissedRef.current]) {
@@ -66,7 +63,7 @@ export function useEventsAhead(
           const existing = byId.get(item.event.id)
           byId.set(item.event.id, {
             event: item.event,
-            distanceM: haversineMetres(position.lat, position.lng, item.event.lat, item.event.lng),
+            distanceM: item.distanceM,
           })
           if (existing) continue
         }
