@@ -465,7 +465,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     ? (currentGpsQuality === 'good' ? gps.position : null)
     : gps.estimatedPosition
   const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
-  const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
+  // A queued alert is modal and must not be hidden by map sheets or route selection.
+  const alertVisible = alerts.length > 0
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
 
