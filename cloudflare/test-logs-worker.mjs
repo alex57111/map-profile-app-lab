@@ -26,7 +26,7 @@ const DETAIL_KEYS = new Set([
 function json(data, status = 200, origin = null) {
   const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
   if (isAllowedOrigin(origin)) {
-    headers['access-control-allow-origin'] = ALLOWED_ORIGIN
+    headers['access-control-allow-origin'] = origin
     headers['vary'] = 'Origin'
   }
   return new Response(JSON.stringify(data), { status, headers })
@@ -38,7 +38,7 @@ function cors(request) {
   return new Response(null, {
     status: 204,
     headers: {
-      'access-control-allow-origin': ALLOWED_ORIGIN,
+      'access-control-allow-origin': origin,
       'access-control-allow-methods': 'POST, OPTIONS',
       'access-control-allow-headers': 'content-type',
       'access-control-max-age': '86400',
