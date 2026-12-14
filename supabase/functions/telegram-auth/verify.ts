@@ -35,36 +35,64 @@ function timingSafeEqual(a: string, b: string): boolean {
  * Возвращает пользователя Telegram, если подпись верна, данные свежие и есть user.id;
  * иначе null. maxAgeSec — максимальный возраст auth_date (по умолчанию сутки).
  */
+export type InitDataFailureReason =
+  | 'empty'
+  | 'too_long'
+  | 'missing_hash'
+  | 'malformed_hash'
+  | 'signature_mismatch'
+  | 'invalid_auth_date'
+  | 'expired'
+  | 'future_auth_date'
+  | 'invalid_user_json'
+  | 'invalid_user_id'
+
+export async function verifyInitDataDetailed(
+  initData: string,
+  botToken: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+  maxAgeSec = 86_400,
+): Promise<{ user: TgUser; reason: null } | { user: null; reason: InitDataFailureReason }> {
+  if (!initData || !botToken) return { user: null, reason: 'empty' }
+  if (initData.length > 8_192) return { user: null, reason: 'too_long' }
+  const params = new URLSearchParams(initData)
+  const hash = params.get('hash')
+  if (!hash) return { user: null, reason: 'missing_hash' }
+  if (!/^[0-9a-f]{64}$/.test(hash)) return { user: null, reason: 'malformed_hash' }
+  params.delete('hash')
+
+  const dataCheckString = [...params.entries()]
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join('\\n')
+  const secretKey = await hmac('WebAppData', botToken)
+  const calc = toHex(await hmac(secretKey, dataCheckString))
+  if (!timingSafeEqual(calc, hash)) return { user: null, reason: 'signature_mismatch' }
+
+  const authDate = Number(params.get('auth_date'))
+  if (!Number.isFinite(authDate) || authDate <= 0) return { user: null, reason: 'invalid_auth_date' }
+  if (nowSec - authDate > maxAgeSec) return { user: null, reason: 'expired' }
+  if (authDate - nowSec > 300) return { user: null, reason: 'future_auth_date' }
+
+  let user: unknown
+  try { user = JSON.parse(params.get('user') ?? 'null') } catch {
+    return { user: null, reason: 'invalid_user_json' }
+  }
+  const u = user as TgUser | null
+  if (!u || typeof u.id !== 'number' || !Number.isSafeInteger(u.id) || u.id <= 0) {
+    return { user: null, reason: 'invalid_user_id' }
+  }
+  return { user: u, reason: null }
+}
+
 export async function verifyInitData(
   initData: string,
   botToken: string,
   nowSec: number = Math.floor(Date.now() / 1000),
   maxAgeSec = 86_400,
 ): Promise<TgUser | null> {
-  if (!initData || initData.length > 8_192 || !botToken) return null
-  const params = new URLSearchParams(initData)
-  const hash = params.get('hash')
-  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) return null
-  params.delete('hash')
-
-  const dataCheckString = [...params.entries()]
-    .map(([k, v]) => `${k}=${v}`)
-    .sort()
-    .join('\n')
-  const secretKey = await hmac('WebAppData', botToken)
-  const calc = toHex(await hmac(secretKey, dataCheckString))
-  if (!timingSafeEqual(calc, hash)) return null
-
-  const authDate = Number(params.get('auth_date'))
-  if (!Number.isFinite(authDate) || authDate <= 0) return null
-  if (nowSec - authDate > maxAgeSec) return null // просрочено
-  if (authDate - nowSec > 300) return null // из будущего
-
-  let user: unknown
-  try { user = JSON.parse(params.get('user') ?? 'null') } catch { return null }
-  const u = user as TgUser | null
-  if (!u || typeof u.id !== 'number' || !Number.isSafeInteger(u.id) || u.id <= 0) return null
-  return u
+  const result = await verifyInitDataDetailed(initData, botToken, nowSec, maxAgeSec)
+  return result.user
 }
 
 /** Служебный email аккаунта (письма не отправляются, подтверждение выставляется сразу). */
