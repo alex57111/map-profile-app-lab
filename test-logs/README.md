@@ -4,10 +4,12 @@ The staging app sends safe diagnostic batches to a dedicated Cloudflare Worker. 
 
 - Source: Cloudflare Worker `map-profile-test-logs`, backed by Workers KV binding `TEST_LOGS`.
 - Browser buffer: last 100 entries; pending uploads retry automatically.
-- Worker retention: 7 days; report contains at most the latest 100 entries.
+- Worker retention: rolling 500 KiB byte budget; oldest timestamp-prefixed log entries are evicted first. A 7-day TTL is a secondary cleanup guard; report returns up to the latest 1,000 entries.
+- The 500 KiB trim runs after each accepted batch. KV is eventually consistent, so concurrent batches can cause a brief transient overage; normal sequential app batches are trimmed before the ingest response.
 - GitHub Actions artifact retention: 7 days.
-- Collection avoids form values, button text, precise GPS coordinates, passwords, and tokens.
-- The browser sends no API token. The Worker accepts writes only from the GitHub Pages origin, validates the schema and size, and applies a best-effort per-IP request limit. The read endpoint requires a server-side bearer token.
+- Collection avoids form values, button text, absolute GPS coordinates, passwords, and tokens. GPS proximity diagnostics record the nearest three event IDs/types, distance, and relative north/east offsets in metres, not absolute user coordinates.
+- Proximity records include source, accuracy, fix age, GPS TEST state, event count, 20 m eligibility decision, queue count, and alert enqueue/state events.
+- The browser sends no API token. The Worker accepts writes only from the GitHub Pages origin and HTTPS subdomains of `map-profile-app-lab-preview.pages.dev`, validates the schema and size, and applies a best-effort per-IP request limit. The read endpoint requires a server-side bearer token.
 
 ## Cloudflare Worker deployment
 
@@ -38,12 +40,12 @@ Add this repository Actions variable:
 
 - `VITE_TEST_LOG_ENDPOINT`: `https://map-profile-test-logs.avan77333.workers.dev`. This is public endpoint configuration, not a secret.
 
-The `pages-staging` workflow embeds the endpoint in the static build. The Worker dispatches `sync-staging-test-logs` immediately after a successful ingest; the report workflow has no five-minute schedule. Manual dispatch remains available for diagnostics.
+The Pages Preview project has `VITE_TEST_LOG_ENDPOINT` configured as a public build variable. The Worker dispatches `sync-staging-test-logs` immediately after a successful ingest; the report workflow has no five-minute schedule. Manual dispatch remains available for diagnostics.
 
 ## Endpoints
 
 - `GET /health` — public health check.
-- `POST /ingest` — browser log ingestion, restricted to origin `https://alex57111.github.io`.
+- `POST /ingest` — browser log ingestion, restricted to the GitHub Pages origin and HTTPS preview deployment subdomains.
 - `GET /report` — latest 100 records; requires `Authorization: Bearer <REPORT_TOKEN>`.
 
 Workflow logs and artifacts are visible according to repository access settings. Do not put personal data, form contents, precise coordinates, or secrets in test-log details.
