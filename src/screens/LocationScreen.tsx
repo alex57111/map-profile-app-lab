@@ -82,15 +82,17 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [gps.status])
 
   useEffect(() => {
-    if (!gps.position?.source) return
+    const position = gps.position
+    const source = position?.source
+    if (!position || !source) return
     recordTestLog({
       category: 'gps',
       action: 'gps_source_selected',
       screen: 'map',
       details: {
-        source: gps.position.source,
-        accuracyM: Math.round(gps.position.accuracy),
-        speedMps: Number(gps.position.speed.toFixed(2)),
+        source,
+        accuracyM: Math.round(position.accuracy),
+        speedMps: Number(position.speed.toFixed(2)),
       },
     })
   }, [gps.position?.source])
