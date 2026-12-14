@@ -54,7 +54,7 @@ export function ProfileScreen() {
     if (!adminPassword || adminLoading) return
     setAdminLoading(true)
     setAdminMessage(null)
-    const pwd = adminPassword
+    const pwd = adminPassword.trim()
     try {
       await auth.becomeAdmin(pwd)
       const confirmed = await auth.isAdmin()
