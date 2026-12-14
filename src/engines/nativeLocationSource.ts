@@ -49,6 +49,26 @@ export class CapacitorLocationSource implements LocationSource {
         return
       }
 
+      // Fast cached/network-assisted fix can place the marker while the
+      // high-accuracy watcher is acquiring GNSS. Its original timestamp is
+      // preserved, so stale cached coordinates cannot masquerade as live GPS.
+      void Geolocation.getCurrentPosition({
+        enableHighAccuracy: false,
+        maximumAge: 10_000,
+        timeout: 5_000,
+      }).then((position) => {
+        if (!this.running || generation !== this.generation) return
+        this.onFix?.({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          heading: position.coords.heading,
+          speed: position.coords.speed,
+          timestamp: position.timestamp || Date.now(),
+          source: 'capacitor-native-coarse',
+        })
+      }).catch(() => undefined)
+
       const watchId = await Geolocation.watchPosition({
         enableHighAccuracy: true,
         maximumAge: 0,
