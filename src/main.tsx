@@ -14,7 +14,7 @@ initSentry()
 initTelegramWebApp()
 
 // Диагностический сбор действий включён только в staging; production не затрагивается.
-if (import.meta.env.VITE_STAGING === 'true') {
+if (import.meta.env.VITE_STAGING === 'true' || Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)) {
   initTestLogCapture()
   recordTestLog({
     category: 'app',

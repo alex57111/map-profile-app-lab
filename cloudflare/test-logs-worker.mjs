@@ -6,7 +6,9 @@ const MAX_BODY_BYTES = 24 * 1024
 const MAX_BATCH_SIZE = 10
 const MAX_REPORT_ENTRIES = 1000
 const MAX_LIST_PAGES = 10
-const MAX_REQUESTS_PER_HOUR = 120
+const MAX_REQUESTS_PER_HOUR = 3600
+const RATE_WINDOW_MS = 60 * 60 * 1000
+const rateBuckets = new Map()
 const REPORT_DISPATCH_KEY = 'dispatch:report'
 const REPORT_DISPATCH_COOLDOWN_SECONDS = 5
 
@@ -77,14 +79,23 @@ function sanitizeEntry(value) {
   return entry
 }
 
-async function rateLimit(request, env) {
+async function rateLimit(request) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip))
   const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 24)
-  const key = `rate:${hash}`
-  const current = Number(await env.TEST_LOGS.get(key) || 0)
-  if (current >= MAX_REQUESTS_PER_HOUR) return false
-  await env.TEST_LOGS.put(key, String(current + 1), { expirationTtl: 60 * 60 })
+  const now = Date.now()
+  const bucket = rateBuckets.get(hash)
+  if (!bucket || now - bucket.startedAt >= RATE_WINDOW_MS) {
+    rateBuckets.set(hash, { startedAt: now, count: 1 })
+    return true
+  }
+  if (bucket.count >= MAX_REQUESTS_PER_HOUR) return false
+  bucket.count += 1
+  if (rateBuckets.size > 5_000) {
+    for (const [key, value] of rateBuckets) {
+      if (now - value.startedAt >= RATE_WINDOW_MS) rateBuckets.delete(key)
+    }
+  }
   return true
 }
 
@@ -145,7 +156,7 @@ async function ingest(request, env, ctx) {
   if (!isAllowedOrigin(origin)) return json({ error: 'origin_not_allowed' }, 403)
   const length = Number(request.headers.get('Content-Length') || 0)
   if (length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413, origin)
-  if (!(await rateLimit(request, env))) return json({ error: 'rate_limit_exceeded' }, 429, origin)
+  if (!(await rateLimit(request))) return json({ error: 'rate_limit_exceeded', retryAfterSeconds: 60 }, 429, origin)
 
   let payload
   try {

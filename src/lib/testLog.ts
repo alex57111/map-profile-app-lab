@@ -130,13 +130,15 @@ export async function flushTestLog(): Promise<void> {
   try {
     const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify({ schemaVersion: 1, entries: batch }),
       mode: 'cors',
       credentials: 'omit',
       keepalive: true,
     })
     if (!response.ok) throw new Error(`Test log upload failed: ${response.status}`)
+    const acknowledgement = await response.json() as { accepted?: number }
+    if (acknowledgement.accepted !== batch.length) throw new Error('Test log batch was not fully acknowledged')
     const sentIds = new Set(batch.map((entry) => entry.id))
     pendingEntries = pendingEntries.filter((entry) => !sentIds.has(entry.id))
     persistEntries(PENDING_KEY, pendingEntries)
