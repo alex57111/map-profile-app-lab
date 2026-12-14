@@ -61,7 +61,10 @@ export function useEventsAhead(
   }, [position?.lat, position?.lng])
 
   useEffect(() => {
-    if (!position || position.speed < 1) return
+    if (!position || position.accuracy > 50 || position.speed < 1) {
+      setAlerts([])
+      return
+    }
 
     try {
       const speedKmh = position.speed * 3.6

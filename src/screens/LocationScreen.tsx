@@ -22,6 +22,7 @@ import { fetchIpLocation } from "../lib/ipLocation"
 import { useIdleTimer } from "../hooks/useIdleTimer"
 import { COLORS, TAB_HEIGHT } from "../components/ui/tokens"
 import { useGPS } from "../hooks/useGPS"
+import { isNativeLocationRuntime, requestNativeLocationPermission } from "../engines/nativeLocationSource"
 import { useMapEvents } from "../hooks/useMapEvents"
 import { usePresence } from "../hooks/usePresence"
 import { useNearbyEventCounts } from "../hooks/useNearbyEventCounts"
@@ -64,6 +65,9 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  // Расчётная позиция допустима только для отображения карты и скорости.
+  // Все геозоны, события, присутствие и маршруты продолжают получать gps.position.
+  const mapDisplayPosition = gps.position ?? gps.estimatedPosition ?? null
   const gpsRef = useRef(gps)
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
@@ -77,6 +81,22 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     recordTestLog({ category: 'gps', action: 'gps_status_changed', screen: 'map', details: { gpsStatus: gps.status } })
   }, [gps.status])
 
+  useEffect(() => {
+    const position = gps.position
+    const source = position?.source
+    if (!position || !source) return
+    recordTestLog({
+      category: 'gps',
+      action: 'gps_source_selected',
+      screen: 'map',
+      details: {
+        source,
+        accuracyM: Math.round(position.accuracy),
+        speedMps: Number(position.speed.toFixed(2)),
+      },
+    })
+  }, [gps.position?.source])
+
   const lastGpsLogRef = useRef<{ lat: number; lng: number; at: number } | null>(null)
   useEffect(() => {
     const position = gps.position
@@ -84,7 +104,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     const previous = lastGpsLogRef.current
     if (!previous) {
       lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
-      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received' } })
+      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source ?? 'unknown', accuracyM: Math.round(position.accuracy) } })
       return
     }
     const toRad = (value: number) => value * Math.PI / 180
@@ -111,7 +131,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // Вне Telegram (веб на Cloudflare Pages, Capacitor Android) поведение не
   // меняется: геолокация запускается автоматически, как было раньше.
   const [gateState, setGateState] = useState<'pending' | 'granted' | 'denied'>(
-    () => sessionLocationGate ?? (isInsideTelegram() ? 'pending' : 'granted')
+    () => sessionLocationGate ?? (isInsideTelegram() || isNativeLocationRuntime() ? 'pending' : 'granted')
   )
 
   // Запрос "Добавить на главный экран?" (заход 34) — после гейта геолокации,
@@ -142,17 +162,23 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gateState, trackLocation])
 
-  const handleAllowLocation = useCallback(() => {
-    // Нативный Telegram permission должен запрашиваться непосредственно из tap-handler.
-    // Это отдельное разрешение бота, не системный GPS-тумблер телефона.
+  const handleAllowLocation = useCallback(async () => {
+    // Native Android permission запрашивается только из явного tap пользователя.
+    if (isNativeLocationRuntime() && !(await requestNativeLocationPermission())) {
+      // Keep the permission gate visible so the user can retry after enabling
+      // location services or changing the Android app permission.
+      return
+    }
+    // Telegram permission — отдельное разрешение бота; браузерный запрос запускаем
+    // в том же пользовательском жесте, чтобы WebView показал системный prompt.
     const access = getTelegramLocationAccess()
     if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
-    // Запускаем GPS в том же пользовательском жесте — важно для WebView permission prompts.
     gps.start()
     sessionLocationGate = 'granted'
     setGateState('granted')
   }, [gps.start])
-  const handleGpsRetry = useCallback(() => {
+  const handleGpsRetry = useCallback(async () => {
+    if (isNativeLocationRuntime() && !(await requestNativeLocationPermission())) return
     const access = getTelegramLocationAccess()
     if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
     gps.stop()
@@ -161,11 +187,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
   const handleDenyLocation = useCallback(() => {
     setGateState('denied')
+    if (!isInsideTelegram()) return
     try {
       getTelegramWebApp()?.close()
     } catch {
-      // нет-op — если закрыть не удалось, пользователь остаётся на
-      // блокирующем экране "денай" ниже, карту всё равно не увидит
+      // Если закрыть Mini App не удалось, остаёмся на блокирующем экране.
     }
   }, [])
 
@@ -435,7 +461,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     clearRoute(); setDestination(null)
   }, [clearRoute])
 
-  const speedKmh = gps.position ? gps.position.speed * 3.6 : 0
+  const displaySpeed = gps.position
+    ? (currentGpsQuality === 'good' ? gps.position : null)
+    : gps.estimatedPosition
+  const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
   const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
@@ -449,10 +478,14 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     return <LocationPermissionGate onAllow={handleAllowLocation} onDeny={handleDenyLocation} />
   }
   if (gateState === 'denied') {
-    // Telegram.WebApp.close() обычно срабатывает мгновенно — этот экран
-    // видно только в короткую долю секунды до закрытия, либо если close()
-    // по какой-то причине не сработал (например, тестирование в обычном
-    // браузере с вручную подставленным initData).
+    if (isNativeLocationRuntime()) {
+      return (
+        <div style={{ ...wrapStyle, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, padding: 24 }}>
+          <div style={{ color: COLORS.textPrimary, fontSize: 16, textAlign: "center" }}>Для работы карты разреши геолокацию в настройках Android.</div>
+          <button onClick={handleAllowLocation} style={{ padding: "12px 20px", borderRadius: 12, border: 0, background: COLORS.accent, color: "#0F0F0F", fontWeight: 700 }}>Проверить разрешение ещё раз</button>
+        </div>
+      )
+    }
     return (
       <div style={{ ...wrapStyle, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <div style={{ color: COLORS.textSecond, fontSize: 15 }}>Закрываем…</div>
@@ -463,7 +496,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   return (
     <div style={wrapStyle}>
       <LeafletMap
-        position={gps.position}
+        position={mapDisplayPosition}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
         events={combinedEvents}
@@ -525,7 +558,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       {speedKmh > 2 && !alertVisible && (
-        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} />
+        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} estimated={!gps.position && !!gps.estimatedPosition} />
       )}
 
       {routeLoading && (

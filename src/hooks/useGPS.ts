@@ -4,6 +4,7 @@ import { Sentry } from '../lib/sentry'
 import type { GPSState, GPSPosition, Coords } from '../types/geo'
 import { saveLastFix } from '../lib/lastFix'
 import { advanceSimulatedPosition } from '../engines/gpsSimulation'
+import { predictPosition } from '../engines/locationPredictor'
 
 const INITIAL_STATE: GPSState = { position: null, status: 'idle', error: null }
 export type SimulationQuality = 'good' | 'poor' | 'none'
@@ -37,6 +38,8 @@ export function useGPS(): GPSState & {
   const simulationSpeedRef = useRef(0)
   const simulationHeadingRef = useRef(0)
   const hbStateAt = useRef(0)
+  const lastConfirmedPositionRef = useRef<GPSPosition | null>(null)
+  const previousConfirmedPositionRef = useRef<GPSPosition | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -51,7 +54,9 @@ export function useGPS(): GPSState & {
       onPosition: (pos: GPSPosition) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
         saveLastFix(pos.lat, pos.lng)
-        setState((s) => ({ ...s, position: pos, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
+        previousConfirmedPositionRef.current = lastConfirmedPositionRef.current
+        lastConfirmedPositionRef.current = pos
+        setState((s) => ({ ...s, position: pos, estimatedPosition: null, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
       onHeartbeat: ({ at, accuracy }) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current || at - hbStateAt.current < 3_000) return
@@ -60,7 +65,15 @@ export function useGPS(): GPSState & {
       },
       onError: (status, msg, code) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
-        setState((s) => ({ ...s, status, error: msg }))
+        setState((s) => ({
+          ...s,
+          position: status === 'active' ? s.position : null,
+          estimatedPosition: status === 'lost' && lastConfirmedPositionRef.current
+            ? predictPosition(lastConfirmedPositionRef.current, Date.now(), previousConfirmedPositionRef.current)
+            : null,
+          status,
+          error: msg,
+        }))
         if (status !== 'lost') {
           Sentry.captureMessage(`GPS error: ${msg}`, {
             level: 'warning',
@@ -84,6 +97,8 @@ export function useGPS(): GPSState & {
     setSimulated(false)
     setSimulationSpeedKmh(0)
     simulationSpeedRef.current = 0
+    lastConfirmedPositionRef.current = null
+    previousConfirmedPositionRef.current = null
     setState(INITIAL_STATE)
   }, [])
 
@@ -100,6 +115,7 @@ export function useGPS(): GPSState & {
       speed: 0,
       accuracy: 8,
       timestamp: now,
+      source: 'simulator',
     }
     simulatedPositionRef.current = position
     simulationQualityRef.current = 'good'
@@ -123,6 +139,8 @@ export function useGPS(): GPSState & {
     if (!simulatedRef.current) return
     simulatedRef.current = false
     simulatedPositionRef.current = null
+    lastConfirmedPositionRef.current = null
+    previousConfirmedPositionRef.current = null
     simulationSpeedRef.current = 0
     const shouldResumeRealGps = resumeRealGpsRef.current
     resumeRealGpsRef.current = false
@@ -143,6 +161,7 @@ export function useGPS(): GPSState & {
       speed: simulationSpeedRef.current / 3.6,
       accuracy,
       timestamp: now,
+      source: 'simulator',
     }
     simulatedPositionRef.current = next
     setState((s) => ({
@@ -200,6 +219,20 @@ export function useGPS(): GPSState & {
       setState((s) => ({ ...s, position: next }))
     }
   }, [])
+
+  // Краткосрочный dead reckoning: только визуальный marker/спидометр.
+  // gps.position остаётся null при потере реального фикса, поэтому события,
+  // присутствие, голосование и серверные операции не используют прогноз.
+  useEffect(() => {
+    if (state.status !== 'lost' || !lastConfirmedPositionRef.current || simulated) return
+    const updateEstimate = () => {
+      const estimate = predictPosition(lastConfirmedPositionRef.current!, Date.now(), previousConfirmedPositionRef.current)
+      setState((current) => ({ ...current, position: null, estimatedPosition: estimate }))
+    }
+    updateEstimate()
+    const id = window.setInterval(updateEstimate, 1_000)
+    return () => window.clearInterval(id)
+  }, [state.status, simulated])
 
   // Движение симулируется внутри GPS-источника, поэтому все потребители
   // получают одинаковые координаты, скорость, курс и timestamp.

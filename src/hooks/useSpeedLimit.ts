@@ -58,25 +58,34 @@ export function useSpeedLimit(position: GPSPosition | null): number | null {
   const [limit, setLimit] = useState<number | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastKeyRef = useRef<string>('')
+  const requestGenerationRef = useRef(0)
 
   useEffect(() => {
-    if (!position) return
+    if (!position || !Number.isFinite(position.accuracy) || position.accuracy > 50) {
+      requestGenerationRef.current += 1
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = null
+      lastKeyRef.current = ''
+      setLimit(null)
+      return
+    }
 
     const key = geohashApprox(position.lat, position.lng)
     if (key === lastKeyRef.current) return
+    const generation = ++requestGenerationRef.current
     lastKeyRef.current = key
 
-    // Дебаунс 2 сек чтобы не спамить API при быстрой езде
+    // Дебаунс 2 сек чтобы не спамить API при быстрой езде.
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
-      const l = await fetchSpeedLimit(position.lat, position.lng)
-      setLimit(l)
+      const result = await fetchSpeedLimit(position.lat, position.lng)
+      if (generation === requestGenerationRef.current) setLimit(result)
     }, 2000)
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
     }
-  }, [position?.lat, position?.lng]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position?.lat, position?.lng, position?.accuracy])
 
   return limit
 }
