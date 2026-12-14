@@ -51,7 +51,7 @@ export function ProfileScreen() {
   }
 
   async function handleBecomeAdmin() {
-    if (!adminPassword || adminLoading) return
+    if (!adminPassword.trim() || adminLoading) return
     setAdminLoading(true)
     setAdminMessage(null)
     const pwd = adminPassword.trim()
