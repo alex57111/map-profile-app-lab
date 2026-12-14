@@ -1,5 +1,6 @@
 import type { GPSPosition, GPSStatus } from '../types/geo'
-import { isInsideTelegram, hasTelegramLocationManager, getTelegramLocation, getTelegramWebApp, type TelegramLocationData } from '../lib/telegram'
+import { isInsideTelegram, getTelegramWebApp } from '../lib/telegram'
+import { BrowserLocationSource, LocationSourceManager, TelegramLocationSource, type LocationSourceError } from './locationSources'
 import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 
 export type GPSCallback = (pos: GPSPosition) => void
@@ -59,12 +60,7 @@ class HeadingSmootherImpl {
   reset(): void { this.samples = [] }
 }
 
-// Интервал опроса Telegram LocationManager — это one-shot API (getLocation),
-// не watch, поэтому поток координат имитируется периодическим вызовом.
-const TELEGRAM_POLL_MS = 2_000
-
 // Заход 46: защиты от «GPS не работает».
-const TG_CALL_TIMEOUT_MS = 5_000   // getLocation/init иногда не отвечают вообще
 const GOOD_ACC_M = 100             // выше — фикс считается неточным
 const COARSE_ACC_M = 5_000         // ещё выше — вообще не показываем
 const GOOD_WINDOW_MS = 15_000      // неточные фиксы режем, только если недавно был точный
@@ -72,9 +68,9 @@ const GAP_RESET_MS = 30_000        // после такой паузы филь�
 const MAX_SPEED_MS = 70            // ~250 км/ч — быстрее не «едем», а «прыгаем»
 const MAX_JUMP_REJECTS = 3         // столько подряд «прыжков» режем, потом принимаем
 const WATCHDOG_MS = 3_000
-const FALLBACK_AFTER_MS = 10_000   // Telegram молчит → подключаем navigator.geolocation
 const STALE_AFTER_MS = 15_000      // нет фиксов → статус 'lost'
-const RESTART_AFTER_MS = 9_000     // watchdog проверяет каждые 3с; источник перезапускается после 3 неудачных проверок
+const PROBE_AFTER_MS = 12_000      // периодический one-shot контроль при молчащем watcher
+const SOURCE_RESTART_AFTER_MS = 24_000 // перезапуск только зависшего источника, не всего GPS
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise((resolve) => {
@@ -84,10 +80,12 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 export class GPSEngine {
-  private watchId: number | null = null // high-accuracy GPS/network watcher
-  private coarseWatchId: number | null = null // fused network/Wi-Fi/cell fallback
-  private telegramPollId: ReturnType<typeof setInterval> | null = null
   private watchdogId: ReturnType<typeof setInterval> | null = null
+  private sourceManager: LocationSourceManager | null = null
+  private sourceLastFixAt = new Map<string, number>()
+  private sourceErrors = new Map<string, LocationSourceError>()
+  private sourceRestartAt = new Map<string, number>()
+  private lastProbeAt = 0
   private stopped = false
   private kalman: KalmanState | null = null
   private headingSmoother = new HeadingSmootherImpl(5)
@@ -96,10 +94,9 @@ export class GPSEngine {
   private lastEmitLng = 0
   private lastRawAt = 0        // последний валидный сырой фикс (любой источник)
   private lastGoodAt = 0       // последний фикс с нормальной точностью
-  private lastTgFixAt = 0      // последний валидный фикс именно от Telegram
-  private telegramRequestInFlight = false
+
   private jumpRejects = 0
-  private lastRestartAt = 0
+
   private staleReported = false
   private inTelegram = false
   private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null }>>()
@@ -111,29 +108,50 @@ export class GPSEngine {
   }
 
   start(): void {
+    if (!this.stopped && this.sourceManager) return
     this.stopped = false
     this.lastRawAt = Date.now()
     this.inTelegram = isInsideTelegram()
-    // Запускаем все доступные независимые источники одновременно на всех
-    // платформах Telegram. LocationManager даёт нативный Telegram fix, а
-    // Web Geolocation передаёт fused-позицию ОС (GNSS/Wi-Fi/сотовая сеть,
-    // если ОС и WebView их предоставляют). Арбитраж выбирает лучший свежий fix.
-    if (this.inTelegram) void this.tryStartTelegram()
-    this.startBrowserWatch()
+    this.sourceLastFixAt.clear()
+    this.sourceErrors.clear()
+    const sources = [
+      ...(this.inTelegram ? [new TelegramLocationSource()] : []),
+      new BrowserLocationSource(),
+    ]
+    this.sourceManager = new LocationSourceManager(sources)
+    // Источники стартуют параллельно. Ни один Promise не блокирует остальные.
+    void this.sourceManager.start(
+      (fix) => {
+        if (this.stopped) return
+        this.sourceLastFixAt.set(fix.source, Date.now())
+        this.sourceErrors.delete(fix.source === 'browser-high' || fix.source === 'browser-coarse' ? 'browser' : fix.source)
+        this.emit({
+          latitude: fix.latitude,
+          longitude: fix.longitude,
+          accuracy: fix.accuracy,
+          heading: fix.heading,
+          speed: fix.speed,
+        }, fix.source)
+      },
+      (error) => this.handleSourceError(error),
+    )
     this.watchdogId = setInterval(() => this.watchdog(), WATCHDOG_MS)
-    document.addEventListener('visibilitychange', this.onResume)
-    try { getTelegramWebApp()?.onEvent('activated', this.onResume) } catch { /* старый клиент */ }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onResume)
+      try { getTelegramWebApp()?.onEvent('activated', this.onResume) } catch { /* старый клиент */ }
+    }
   }
 
   // Приложение вернулось на экран (сон, сворачивание, звонок): координаты за
   // время паузы «прыгнули» — сбрасываем фильтры, чтобы не застрять на старой
   // точке, и сразу перезапускаем источники.
   private onResume = (): void => {
-    if (this.stopped) return
-    if (document.visibilityState === 'hidden') return
+    if (this.stopped || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
     this.resetFilters()
-    this.restartSources()
-    if (this.inTelegram) void this.pollTelegram()
+    this.lastRawAt = Date.now()
+    this.lastProbeAt = 0
+    // Возобновляем только источники, которые могли приостановиться в фоне.
+    void this.sourceManager?.restart('browser')
   }
 
   private resetFilters(): void {
@@ -146,147 +164,70 @@ export class GPSEngine {
     this.headingSmoother.reset()
   }
 
-  private async pollTelegram(): Promise<void> {
-    if (this.stopped || !hasTelegramLocationManager() || this.telegramRequestInFlight) return
-    this.telegramRequestInFlight = true
-    try {
-      const data = await withTimeout(getTelegramLocation(), TG_CALL_TIMEOUT_MS, null)
-      if (!this.stopped && data) this.handleTelegramFix(data)
-    } finally {
-      this.telegramRequestInFlight = false
-    }
-  }
-
-  private async tryStartTelegram(): Promise<void> {
-    if (hasTelegramLocationManager()) {
-      const first = await withTimeout(getTelegramLocation(), TG_CALL_TIMEOUT_MS, null)
-      if (this.stopped) return
-      if (first) this.handleTelegramFix(first)
-      // Опрос идёт всегда (даже если первый ответ пуст): доступ могли выдать
-      // позже, а Telegram мог просто не успеть ответить.
-      this.telegramPollId = setInterval(() => { void this.pollTelegram() }, TELEGRAM_POLL_MS)
-    }
-    if (!this.stopped && this.lastTgFixAt === 0) {
-      // LocationManager недоступен/нет доступа в этом клиенте — запасной путь.
-      this.startBrowserWatch()
-    }
-  }
-
-  private startBrowserWatch(): void {
-    const geo = navigator.geolocation
-    if (!geo) {
-      if (!this.inTelegram || this.lastTgFixAt === 0) {
-        this.opts.onError('denied', 'Геолокация не поддерживается устройством')
-      }
-      return
-    }
-
-    // Быстрый сетевой фикс. enableHighAccuracy:false позволяет ОС использовать
-    // доступные Wi-Fi/сотовые источники, не требуя немедленного GNSS-фикса.
-    if (this.coarseWatchId === null) {
-      try {
-        this.coarseWatchId = geo.watchPosition(
-          (raw) => this.handleRaw(raw, 'browser-coarse'),
-          (err) => this.handleGeoError(err),
-          { enableHighAccuracy: false, maximumAge: 15_000, timeout: 20_000 },
-        )
-      } catch {
-        // Высокоточный watcher ниже остаётся независимым fallback.
-      }
-    }
-
-    // Параллельный высокоточный watcher: браузер/ОС сам выбирает доступные
-    // GNSS и fused providers. Нельзя программно включить Wi-Fi или GPS.
-    if (this.watchId === null) {
-      try {
-        this.watchId = geo.watchPosition(
-          (raw) => this.handleRaw(raw, 'browser-high'),
-          (err) => this.handleGeoError(err),
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
-        )
-      } catch {
-        if (this.coarseWatchId === null) {
-          this.opts.onError('error', 'Не удалось запустить источники геолокации')
-        }
-      }
-    }
-  }
-
-  private restartSources(): void {
-    this.lastRestartAt = Date.now()
-    const geo = navigator.geolocation
-    if (geo && this.watchId !== null) {
-      try { geo.clearWatch(this.watchId) } catch { /* ignore */ }
-      this.watchId = null
-    }
-    if (geo && this.coarseWatchId !== null) {
-      try { geo.clearWatch(this.coarseWatchId) } catch { /* ignore */ }
-      this.coarseWatchId = null
-    }
-    // Не отключаем браузерные watchers только потому, что Telegram недавно
-    // вернул координату: это независимые источники, и более точный fix может
-    // прийти от ОС позже. Их постоянное наблюдение дешевле бесконечного
-    // clearWatch/watchPosition цикла.
-    this.startBrowserWatch()
-    if (this.inTelegram) void this.pollTelegram()
-  }
-
   private watchdog(): void {
     if (this.stopped) return
     const now = Date.now()
     const idle = now - this.lastRawAt
-    // Telegram LocationManager может продолжать возвращать coarse/устаревшие
-    // координаты. Это не должно блокировать независимый browser fallback.
-    if (this.inTelegram && now - this.lastTgFixAt > FALLBACK_AFTER_MS &&
-      (this.watchId === null || this.coarseWatchId === null)) this.startBrowserWatch()
-    if (idle > RESTART_AFTER_MS && now - this.lastRestartAt > RESTART_AFTER_MS &&
-      (this.watchId !== null || this.coarseWatchId !== null)) this.restartSources()
+
     if (idle > STALE_AFTER_MS && !this.staleReported) {
       this.staleReported = true
-      this.opts.onError('lost', 'Нет сигнала GPS')
+      this.opts.onError('lost', 'Нет свежих координат от доступных источников')
+    }
+
+    // Не пересоздаём watchPosition по таймеру каждые 2–3 секунды.
+    // Если браузерный watcher молчит, сначала выполняем независимый one-shot probe.
+    if (idle > PROBE_AFTER_MS && now - this.lastProbeAt >= PROBE_AFTER_MS) {
+      this.lastProbeAt = now
+      void this.sourceManager?.probeBrowser()
+    }
+
+    // Перезапуск только действительно зависшего Browser adapter, с ограничением
+    // частоты. Telegram adapter продолжает собственный асинхронный polling.
+    const browserLastFix = Math.max(
+      this.sourceLastFixAt.get('browser-high') ?? 0,
+      this.sourceLastFixAt.get('browser-coarse') ?? 0,
+    )
+    const browserDenied = this.sourceErrors.get('browser')?.recoverable === false
+    const lastRestart = this.sourceRestartAt.get('browser') ?? 0
+    if (!browserDenied && now - browserLastFix > SOURCE_RESTART_AFTER_MS &&
+      now - lastRestart > SOURCE_RESTART_AFTER_MS) {
+      this.sourceRestartAt.set('browser', now)
+      void this.sourceManager?.restart('browser')
+    }
+  }
+
+  private handleSourceError(error: LocationSourceError): void {
+    if (this.stopped) return
+    this.sourceErrors.set(error.source, error)
+    if (hasFreshGpsFix(this.lastRawAt, Date.now(), STALE_AFTER_MS)) return
+
+    const sourceIds = this.sourceManager?.sourceIds ?? []
+    const allUnavailable = sourceIds.length > 0 && sourceIds.every((id) => {
+      const item = this.sourceErrors.get(id)
+      return item !== undefined && !item.recoverable
+    })
+    if (allUnavailable) {
+      this.opts.onError('denied', 'Нет разрешённого источника геолокации', error.code)
     }
   }
 
   stop(): void {
     this.stopped = true
-    if (this.watchId !== null) {
-      try { navigator.geolocation.clearWatch(this.watchId) } catch { /* ignore */ }
-      this.watchId = null
-    }
-    if (this.coarseWatchId !== null) {
-      try { navigator.geolocation.clearWatch(this.coarseWatchId) } catch { /* ignore */ }
-      this.coarseWatchId = null
-    }
-    if (this.telegramPollId !== null) {
-      clearInterval(this.telegramPollId)
-      this.telegramPollId = null
-    }
+    this.sourceManager?.stop()
+    this.sourceManager = null
     if (this.watchdogId !== null) {
       clearInterval(this.watchdogId)
       this.watchdogId = null
     }
-    document.removeEventListener('visibilitychange', this.onResume)
-    try { getTelegramWebApp()?.offEvent('activated', this.onResume) } catch { /* ignore */ }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onResume)
+      try { getTelegramWebApp()?.offEvent('activated', this.onResume) } catch { /* ignore */ }
+    }
+    this.sourceLastFixAt.clear()
+    this.sourceErrors.clear()
+    this.sourceRestartAt.clear()
     this.kalman = null
     this.headingSmoother.reset()
-  }
-
-  private handleTelegramFix(data: TelegramLocationData): void {
-    if (!Number.isFinite(data.latitude) || !Number.isFinite(data.longitude) ||
-      Math.abs(data.latitude) > 90 || Math.abs(data.longitude) > 180) return
-    const accuracy = data.horizontal_accuracy ?? 30
-    this.emit({
-      latitude: data.latitude,
-      longitude: data.longitude,
-      accuracy,
-      heading: data.course ?? null,
-      speed: data.speed ?? null,
-    }, 'telegram')
-  }
-
-  private handleRaw(raw: GeolocationPosition, source: 'browser-coarse' | 'browser-high'): void {
-    const { latitude, longitude, accuracy, heading, speed } = raw.coords
-    this.emit({ latitude, longitude, accuracy, heading, speed }, source)
   }
 
   private emit(fix: {
@@ -390,18 +331,5 @@ export class GPSEngine {
     return (angle + 360) % 360
   }
 
-  private handleGeoError(err: GeolocationPositionError): void {
-    const now = Date.now()
-    // An error from one browser watcher must not overwrite a fresh fix from
-    // the competing watcher or Telegram LocationManager.
-    if (hasFreshGpsFix(this.lastRawAt, now, STALE_AFTER_MS)) return
-    // В Telegram браузерный GPS — только запасной: пока Telegram отдаёт фиксы,
-    // его ошибки (например, запрет в WebView) не должны перебивать статус.
-    if (this.inTelegram && hasFreshGpsFix(this.lastTgFixAt, now, FALLBACK_AFTER_MS)) return
-    switch (err.code) {
-      case err.PERMISSION_DENIED: this.opts.onError('denied', 'Доступ к геолокации запрещён', err.code); break
-      case err.POSITION_UNAVAILABLE: this.opts.onError('lost', 'Сигнал GPS потерян', err.code); break
-      case err.TIMEOUT: this.opts.onError('error', 'Превышено время ожидания GPS', err.code); break
-    }
-  }
+
 }
