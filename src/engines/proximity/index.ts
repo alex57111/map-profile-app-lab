@@ -133,7 +133,8 @@ export class ProximityEngine<E extends GeoEvent> {
 
   private direction(f: Fix, e: E): 'ahead' | 'near' | null {
     if (f.heading == null || !Number.isFinite(f.heading) || f.speed < this.cfg.minHeadingSpeed) return 'near'
-    if (e.heading != null && angleDiff(e.heading, f.heading) > 45) return null // встречное направление
+    // Event heading is advisory only: stale or missing metadata must never suppress proximity alerts.
+    if (e.heading != null && angleDiff(e.heading, f.heading) > 45) return 'near'
     return angleDiff(bearingDeg(f.lat, f.lng, e.lat, e.lng), f.heading) <= this.cfg.fovDeg ? 'ahead' : 'near'
   }
 
