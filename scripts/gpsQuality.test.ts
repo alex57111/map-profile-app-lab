@@ -52,6 +52,8 @@ t('ручное событие разрешено только при свеже
   const position = { lat: 52, lng: 36, heading: 0, speed: 0, accuracy: 10, timestamp: NOW }
   assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 10 }), NOW), true)
   assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW), false)
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW, true), true,
+    'GPS TEST can create events at its simulated coordinates even in poor-quality mode')
   assert.equal(canCreateManualEvent(st({ position: null, status: 'lost', lastFixAt: NOW }), NOW), false)
   assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW - 31_000 }), NOW), false)
 })
