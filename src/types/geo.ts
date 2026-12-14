@@ -1,6 +1,8 @@
 export interface Coords { lat: number; lng: number }
 export interface GPSPosition extends Coords {
   heading: number; speed: number; accuracy: number; timestamp: number
+  /** Selected provider, for diagnostics only. */
+  source?: string
 }
 export type GPSStatus = 'idle' | 'acquiring' | 'active' | 'lost' | 'denied' | 'error'
 export interface GPSState {
