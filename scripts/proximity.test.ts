@@ -46,7 +46,7 @@ lateIndex.upsert({ ...event, id: 'event-created-nearby' })
 assert.equal(
   lateEngine.update({ ...nearFix, ts: 2_000 }).length,
   1,
-  'a newly created event already within 20m/active radius triggers immediately',
+  'a newly created event already within the configured proximity radius triggers immediately',
 )
 
 // After a successful vote dismisses an alert, leaving the 35m rearm zone and
@@ -60,6 +60,20 @@ assert.equal(
   rearmEngine.update({ ...nearFix, ts: 3_000 }).length,
   1,
   'the same active event alerts again after leaving and re-entering the radius',
+)
+
+// Production close-range policy: alert within 20m, rearm after leaving 35m.
+const closeIndex = new GridIndex<typeof event>()
+closeIndex.upsert(event)
+const closeEngine = new ProximityEngine(closeIndex, { ...DEFAULT_CFG, radiusM: 20, hysteresisM: 15 })
+const closeFix = { ...nearFix, lng: 0.00015 }
+assert.equal(closeEngine.update(closeFix, { triggerOnFirstFix: true }).length, 1)
+assert.equal(closeEngine.update({ ...closeFix, ts: 2_000 }).length, 0)
+assert.equal(closeEngine.update({ ...closeFix, lng: 0.0004, ts: 3_000 }).length, 0)
+assert.equal(
+  closeEngine.update({ ...closeFix, ts: 4_000 }).length,
+  1,
+  '20m alert rearms after the user leaves the 35m hysteresis boundary',
 )
 
 const oppositeHeadingIndex = new GridIndex<typeof event & { heading: number }>()
