@@ -155,6 +155,11 @@ export function LeafletMap({
   // onRouteClick.
   const onMapClickRef = useRef(onMapClick)
   onMapClickRef.current = onMapClick
+  // Keep the map's long-lived moveend listener connected to the latest
+  // callback. Without this ref, it captures the initial GPS TEST=false
+  // callback and simulation position never follows subsequent map drags.
+  const onMapMoveRef = useRef(onMapMove)
+  onMapMoveRef.current = onMapMove
 
   // Инициализация карты
   useEffect(() => {
@@ -206,7 +211,10 @@ export function LeafletMap({
       recordTestLog({ category: "map", action: "map_tap", screen: "map" })
       onMapClickRef.current(e.latlng.lat, e.latlng.lng)
     })
-    map.on("moveend", () => { const c = map.getCenter(); onMapMove?.({ lat: c.lat, lng: c.lng }) })
+    map.on("moveend", () => {
+      const c = map.getCenter()
+      onMapMoveRef.current?.({ lat: c.lat, lng: c.lng })
+    })
     map.on("zoomend", () => {
       recordTestLog({ category: "map", action: "map_zoom_changed", screen: "map", details: { zoom: map.getZoom(), source: autoZoom.isProgrammatic() ? "programmatic" : "user" } })
       onZoomChange?.(map.getZoom())
