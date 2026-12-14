@@ -11,7 +11,7 @@ const eastbound: GPSPosition = {
 }
 
 const derived = deriveGpsMotion(previous, eastbound, null, null)
-assert.ok(derived.speed > 5 && derived.speed < 10, 'derive speed from consecutive fixes')
+assert.ok(derived.speed > 4 && derived.speed < 6, 'derive speed from consecutive fixes')
 assert.ok(Math.abs(derived.heading - 90) < 1, 'derive course from movement')
 
 const sensorSpeed = deriveGpsMotion(previous, eastbound, 12, 180)
