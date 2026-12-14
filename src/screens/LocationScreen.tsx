@@ -4,7 +4,7 @@ import type { CSSProperties } from "react"
 import L from "leaflet"
 import { LeafletMap, RecenterButton, MAP_MIN_ZOOM, MAP_MAX_ZOOM, clampZoom } from "../components/map/LeafletMap"
 import { AddEventSheet } from "../components/map/AddEventSheet"
-import { snapToRoad } from "../lib/roadSnap"
+import { snapToRoad, type SnapResult } from "../lib/roadSnap"
 import { EventDetailSheet } from "../components/map/EventDetailSheet"
 import { EventAheadAlert } from "../components/map/EventAheadAlert"
 import { MapHUD, AddEventFAB, ZoomControls } from "../components/map/MapHUD"
@@ -380,7 +380,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         return false
       }
 
-      let snappedEnd: Coords | undefined
+      let snappedEnd: SnapResult | undefined
       if (type === 'speed_zone') {
         if (!Number.isFinite(options?.endLat) || !Number.isFinite(options?.endLng)) {
           recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_missing' } })
@@ -391,7 +391,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'speed_zone_end_road_not_found' } })
           return false
         }
-        snappedEnd = { lat: result.lat, lng: result.lng }
+        snappedEnd = result
       }
 
       if (!hasValidFix()) {
@@ -407,7 +407,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           source: gpsRef.current.simulated ? 'simulator' : 'gps',
           startOffsetM: Math.round(snappedStart.distanceM),
           startRoad: snappedStart.roadName,
-          endOffsetM: snappedEnd ? Math.round(haversineMetres(options!.endLat!, options!.endLng!, snappedEnd.lat, snappedEnd.lng)) : undefined,
+          endOffsetM: snappedEnd ? Math.round(snappedEnd.distanceM) : undefined,
         },
       })
       await createEvent({
