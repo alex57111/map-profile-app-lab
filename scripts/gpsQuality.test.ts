@@ -24,13 +24,13 @@ t('поиск без startedAt — poor (отсчёт с текущего мом
   assert.equal(gpsQuality(st({ status: 'acquiring' }), NOW), 'poor')
 })
 t('свежий фикс (≤12 с) — good', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 5_000 }), NOW), 'good')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_000 }), NOW), 'good')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 5_000, lastAccuracy: 10 }), NOW), 'good')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_000, lastAccuracy: 10 }), NOW), 'good')
 })
 t('фикс 12–30 с — poor, старше 30 с — none', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_001 }), NOW), 'poor')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_000 }), NOW), 'poor')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_001 }), NOW), 'none')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_001, lastAccuracy: 10 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_000, lastAccuracy: 10 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_001, lastAccuracy: 10 }), NOW), 'none')
 })
 t('точность: ≤50 м good, ≤150 м poor, хуже — none (свежий фикс)', () => {
   const f = (acc: number) => gpsQuality(st({ lastFixAt: NOW - 1_000, lastAccuracy: acc }), NOW)
