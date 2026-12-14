@@ -115,6 +115,7 @@ export function useGPS(): GPSState & {
       speed: 0,
       accuracy: 8,
       timestamp: now,
+      source: 'simulator',
     }
     simulatedPositionRef.current = position
     simulationQualityRef.current = 'good'
@@ -160,6 +161,7 @@ export function useGPS(): GPSState & {
       speed: simulationSpeedRef.current / 3.6,
       accuracy,
       timestamp: now,
+      source: 'simulator',
     }
     simulatedPositionRef.current = next
     setState((s) => ({
