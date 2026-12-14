@@ -278,7 +278,7 @@ export class GPSEngine {
     this.sourceErrors.delete(sourceId)
     this.sourceCandidates.set(source, {
       source,
-      fix: { latitude, longitude, accuracy, heading, speed, timestamp },
+      fix: { latitude, longitude, accuracy, heading, speed, timestamp, timestampOrigin: fix.timestampOrigin },
       accuracy,
       receivedAt: timestamp,
     })
