@@ -497,6 +497,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     <div style={wrapStyle}>
       <LeafletMap
         position={mapDisplayPosition}
+        gpsQuality={currentGpsQuality}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
         events={combinedEvents}
