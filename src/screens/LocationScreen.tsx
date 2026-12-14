@@ -104,7 +104,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     const previous = lastGpsLogRef.current
     if (!previous) {
       lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
-      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source, accuracyM: Math.round(position.accuracy) } })
+      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source ?? 'unknown', accuracyM: Math.round(position.accuracy) } })
       return
     }
     const toRad = (value: number) => value * Math.PI / 180
