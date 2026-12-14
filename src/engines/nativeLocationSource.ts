@@ -2,6 +2,14 @@ import { Capacitor } from '@capacitor/core'
 import { Geolocation } from '@capacitor/geolocation'
 import type { LocationFix, LocationSource, LocationSourceError } from './locationSources'
 
+function timestampMetadata(timestamp: number): Pick<LocationFix, 'timestamp' | 'timestampOrigin'> {
+  const hasProviderTimestamp = Number.isFinite(timestamp) && timestamp > 0
+  return {
+    timestamp: hasProviderTimestamp ? timestamp : Date.now(),
+    timestampOrigin: hasProviderTimestamp ? 'provider' : 'received',
+  }
+}
+
 export function isNativeLocationRuntime(): boolean {
   return Capacitor.isNativePlatform()
 }
@@ -64,7 +72,7 @@ export class CapacitorLocationSource implements LocationSource {
           accuracy: position.coords.accuracy,
           heading: position.coords.heading,
           speed: position.coords.speed,
-          timestamp: position.timestamp || Date.now(),
+          ...timestampMetadata(position.timestamp),
           source: 'capacitor-native-coarse',
         })
       }).catch(() => undefined)
@@ -91,7 +99,7 @@ export class CapacitorLocationSource implements LocationSource {
           accuracy: position.coords.accuracy,
           heading: position.coords.heading,
           speed: position.coords.speed,
-          timestamp: position.timestamp || Date.now(),
+          ...timestampMetadata(position.timestamp),
           source: this.id,
         })
       })
@@ -137,7 +145,7 @@ export class CapacitorLocationSource implements LocationSource {
         accuracy: position.coords.accuracy,
         heading: position.coords.heading,
         speed: position.coords.speed,
-        timestamp: position.timestamp || Date.now(),
+        ...timestampMetadata(position.timestamp),
         source: this.id,
       })
     } catch (error) {

@@ -92,6 +92,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       screen: 'map',
       details: {
         source,
+        timestampOrigin: position.timestampOrigin ?? 'unknown',
         accuracyM: Math.round(position.accuracy),
         speedMps: Number(position.speed.toFixed(2)),
       },
