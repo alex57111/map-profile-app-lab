@@ -1,7 +1,7 @@
 // Запуск: node --experimental-strip-types scripts/gpsQuality.test.ts
 // Качество связи GPS для плашки: good (зелёный) / poor (жёлтый) / none (красный).
 import assert from 'node:assert/strict'
-import { canCreateManualEvent, gpsQuality } from '../src/engines/gpsQuality.ts'
+import { canCreateManualEvent, gpsQuality, isValidGpsAccuracy } from '../src/engines/gpsQuality.ts'
 import type { GPSState } from '../src/types/geo.ts'
 
 const tests: Array<[string, () => void]> = []
@@ -45,8 +45,16 @@ t('итог — худшее из давности и точности', () => {
   assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000, lastAccuracy: 500 }), NOW), 'none')
   assert.equal(gpsQuality(st({ lastFixAt: NOW - 40_000, lastAccuracy: 10 }), NOW), 'none')
 })
-t('точность неизвестна — оценка только по давности', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000 }), NOW), 'good')
+t('точность неизвестна — не считается уверенной', () => {
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ status: 'acquiring', lastFixAt: NOW - 1_000, lastAccuracy: 222 }), NOW), 'none')
+})
+t('валидность точности: null/NaN/Infinity/ноль не принимаются', () => {
+  assert.equal(isValidGpsAccuracy(5), true)
+  assert.equal(isValidGpsAccuracy(50), true)
+  assert.equal(isValidGpsAccuracy(0), false)
+  assert.equal(isValidGpsAccuracy(Number.NaN), false)
+  assert.equal(isValidGpsAccuracy(Number.POSITIVE_INFINITY), false)
 })
 t('ручное событие разрешено только при свежем хорошем GPS и наличии позиции', () => {
   const position = { lat: 52, lng: 36, heading: 0, speed: 0, accuracy: 10, timestamp: NOW }
