@@ -22,6 +22,26 @@ export interface ProximityConfig {
 }
 export interface Hit<E> { event: E; distanceM: number; dir: 'ahead' | 'near' }
 
+/**
+ * Direct close-range check, independent of heading and approach history.
+ * Every accepted GPS fix is checked so an event already within 20m is not
+ * missed because a previous road-matched/display fix was stale.
+ */
+export function findNearbyEvents<E extends GeoEvent>(
+  events: readonly E[],
+  fix: Pick<Fix, 'lat' | 'lng' | 'accuracy'>,
+  radiusM: number,
+): Hit<E>[] {
+  if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lng) ||
+      !Number.isFinite(fix.accuracy) || fix.accuracy > DEFAULT_CFG.maxAccuracyM ||
+      !Number.isFinite(radiusM) || radiusM <= 0) return []
+
+  return events
+    .map((event) => ({ event, distanceM: haversineMetres(fix.lat, fix.lng, event.lat, event.lng), dir: 'near' as const }))
+    .filter((hit) => Number.isFinite(hit.distanceM) && hit.distanceM <= radiusM)
+    .sort((a, b) => a.distanceM - b.distanceM)
+}
+
 export const DEFAULT_CFG: ProximityConfig = {
   radiusM: 500, hysteresisM: 100, maxAccuracyM: 50, maxJumpSpeed: 70,
   fovDeg: 35, minHeadingSpeed: 1.5, pollMarginS: 2.5,
