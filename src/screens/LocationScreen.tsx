@@ -142,6 +142,13 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   useEffect(() => {
     if (gateState !== 'granted' || !isInsideTelegram() || sessionHomePromptChecked) return
     sessionHomePromptChecked = true
+    const platform = getTelegramWebApp()?.platform
+    // Temporary mobile UX stub: do not interrupt the map with an
+    // "Add to home screen?" modal on iOS/Android Telegram clients.
+    if (platform === 'ios' || platform === 'android') {
+      setHomePromptOpen(false)
+      return
+    }
     let alive = true
     checkHomeScreenStatus().then((status) => {
       if (alive && (status === 'missed' || status === 'unknown')) setHomePromptOpen(true)
@@ -211,9 +218,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
   // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
   // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  // Prefer the road-matched coordinate for close-range alerts so event and
-  // vehicle positions use the same road geometry. Never use dead-reckoned estimates.
-  const proximityPosition = gps.position ? mapDisplayPosition : null
+  // Proximity checks use the newest raw accepted fix, not the debounced
+  // road-snapped display marker. The latter can lag behind by several metres
+  // while its map-matching request is throttled; that lag can suppress a 20m alert.
+  // GPS TEST and real GPS therefore use the same authoritative position stream.
+  const proximityPosition = gps.position
   const proximity = useProximityAlerts(proximityPosition, combinedEvents, gps.simulated, eventsLoaded)
   const legacy = useEventsAhead(proximityPosition, proximity.failed ? combinedEvents : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
