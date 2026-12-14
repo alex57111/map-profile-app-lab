@@ -407,7 +407,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           source: gpsRef.current.simulated ? 'simulator' : 'gps',
           startOffsetM: Math.round(snappedStart.distanceM),
           startRoad: snappedStart.roadName,
-          endOffsetM: snappedEnd ? Math.round(snappedEnd.distanceM) : undefined,
+          endOffsetM: snappedEnd ? Math.round(snappedEnd.distanceM) : null,
         },
       })
       await createEvent({
