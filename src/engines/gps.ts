@@ -74,7 +74,7 @@ const MAX_JUMP_REJECTS = 3         // столько подряд «прыжко
 const WATCHDOG_MS = 3_000
 const FALLBACK_AFTER_MS = 10_000   // Telegram молчит → подключаем navigator.geolocation
 const STALE_AFTER_MS = 15_000      // нет фиксов → статус 'lost'
-const RESTART_AFTER_MS = 20_000    // нет фиксов → перезапуск watchPosition
+const RESTART_AFTER_MS = 9_000     // watchdog проверяет каждые 3с; источник перезапускается после 3 неудачных проверок
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise((resolve) => {
@@ -96,7 +96,8 @@ export class GPSEngine {
   private lastEmitLng = 0
   private lastRawAt = 0        // последний валидный сырой фикс (любой источник)
   private lastGoodAt = 0       // последний фикс с нормальной точностью
-  private lastTgFixAt = 0      // последний фикс именно от Telegram
+  private lastTgFixAt = 0      // последний валидный фикс именно от Telegram
+  private telegramRequestInFlight = false
   private jumpRejects = 0
   private lastRestartAt = 0
   private staleReported = false
@@ -146,10 +147,14 @@ export class GPSEngine {
   }
 
   private async pollTelegram(): Promise<void> {
-    if (!hasTelegramLocationManager()) return
-    const data = await withTimeout(getTelegramLocation(), TG_CALL_TIMEOUT_MS, null)
-    if (this.stopped || !data) return
-    this.handleTelegramFix(data)
+    if (this.stopped || !hasTelegramLocationManager() || this.telegramRequestInFlight) return
+    this.telegramRequestInFlight = true
+    try {
+      const data = await withTimeout(getTelegramLocation(), TG_CALL_TIMEOUT_MS, null)
+      if (!this.stopped && data) this.handleTelegramFix(data)
+    } finally {
+      this.telegramRequestInFlight = false
+    }
   }
 
   private async tryStartTelegram(): Promise<void> {
@@ -298,6 +303,10 @@ export class GPSEngine {
     if (accuracy > COARSE_ACC_M) return
 
     const now = Date.now()
+    // Отмечаем живость Telegram-источника независимо от того, выбран ли он
+    // арбитражем для отображения. Иначе хороший browser fix скрывал бы факт,
+    // что Telegram bridge тоже продолжает отвечать.
+    if (source === 'telegram') this.lastTgFixAt = now
     this.sourceCandidates.set(source, {
       source,
       fix: { latitude, longitude, accuracy, heading, speed },
