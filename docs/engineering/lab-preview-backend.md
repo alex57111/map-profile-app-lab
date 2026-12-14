@@ -31,6 +31,8 @@ The test project has an active `telegram-auth` Edge Function. Strict Supabase mo
 
 The existing `notify-event-sync` cron job runs against the test project's configured Telegram test destination. Events created in this Preview are persistent test data and may be forwarded to that test destination. Do not use production incidents or personal coordinates as test data.
 
+The Cloudflare Pages build command runs `npm run verify:pages-env` before Vite. It fails the Preview build if the shared test backend variables are missing or point to another project, and fails a production build if Supabase is accidentally enabled there. This prevents a silent Mock Backend fallback in future Lab builds.
+
 ## Operational rules
 
 - Do not add service-role credentials to the client.
