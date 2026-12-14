@@ -47,8 +47,9 @@ export function useRoadSnappedPosition(
     }, 250)
 
     return () => {
+      // Cancel only a not-yet-started debounce. An in-flight snap may complete
+      // for this fix; a newer request or simulator switch invalidates it.
       window.clearTimeout(timer)
-      if (generationRef.current === generation) generationRef.current += 1
     }
   }, [position?.lat, position?.lng, position?.accuracy, position?.timestamp, simulationMode])
 
