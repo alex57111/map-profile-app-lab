@@ -12,10 +12,12 @@ export async function onRequest({ request, params }: {
   }
 
   try {
+    console.log('test_log_proxy_request', { endpoint, method: request.method })
     const upstreamRequest = new Request(`${LOG_WORKER_URL}/ingest`, request)
     upstreamRequest.headers.set('Origin', new URL(request.url).origin)
     return await fetch(upstreamRequest)
-  } catch {
+  } catch (error) {
+    console.error('test_log_proxy_failed', error instanceof Error ? error.message : 'unknown')
     return Response.json({ error: 'log_transport_unavailable' }, { status: 502 })
   }
 }
