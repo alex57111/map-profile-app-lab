@@ -139,7 +139,7 @@ export class BrowserLocationSource implements LocationSource {
             heading: raw.coords.heading,
             speed: raw.coords.speed,
             timestamp: raw.timestamp || Date.now(),
-            source: this.id,
+            source: options.enableHighAccuracy ? 'browser-high' : 'browser-coarse',
           })
         },
         (error) => {
