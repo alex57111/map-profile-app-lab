@@ -104,7 +104,13 @@ export function useProximityAlerts(
 
   const updateEngine = useCallback((current: GPSPosition) => {
     if (!coreRef.current || current.accuracy > MAX_ACCURACY_M) return
-    const ts = Math.max(current.timestamp, lastEngineTimestampRef.current + 1)
+    const previousTimestamp = lastEngineTimestampRef.current
+    // A long GPS/background gap breaks the previous approach session. On return,
+    // a still-active event close to the user must be eligible to alert again.
+    if (previousTimestamp > 0 && current.timestamp - previousTimestamp > 30_000) {
+      acknowledgedRef.current.clear()
+    }
+    const ts = Math.max(current.timestamp, previousTimestamp + 1)
     lastEngineTimestampRef.current = ts
     const hits = coreRef.current.engine.update({
       lat: current.lat, lng: current.lng, heading: current.heading,
