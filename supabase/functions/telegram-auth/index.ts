@@ -8,7 +8,7 @@
 // (Dashboard → Edge Functions → Secrets). SUPABASE_URL / SUPABASE_ANON_KEY /
 // SUPABASE_SERVICE_ROLE_KEY Supabase подставляет автоматически.
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { derivePassword, displayNameOf, tgEmail, verifyInitData } from './verify.ts'
+import { derivePassword, displayNameOf, tgEmail, verifyInitDataDetailed } from './verify.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -52,8 +52,13 @@ Deno.serve(async (req: Request) => {
   let initData = ''
   try { initData = String((await req.json())?.initData ?? '') } catch { return json({ error: 'bad_request' }, 400) }
 
-  const tgUser = await verifyInitData(initData, botToken)
-  if (!tgUser) return json({ error: 'invalid_init_data' }, 401)
+  const verification = await verifyInitDataDetailed(initData, botToken)
+  if (!verification.user) {
+    // Never log initData, its hash, user id, or the bot token.
+    console.warn('telegram-auth: initData rejected', { reason: verification.reason, length: initData.length })
+    return json({ error: 'invalid_init_data' }, 401)
+  }
+  const tgUser = verification.user
 
   const email = tgEmail(tgUser.id)
   const password = await derivePassword(serviceKey, tgUser.id)
