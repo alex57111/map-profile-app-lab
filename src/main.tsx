@@ -18,6 +18,11 @@ if (import.meta.env.VITE_STAGING === 'true') {
   initTestLogCapture()
   recordTestLog({
     category: 'app',
+    action: 'test_log_transport_initialized',
+    details: { status: import.meta.env.VITE_TEST_LOG_ENDPOINT ? 'configured' : 'missing' },
+  })
+  recordTestLog({
+    category: 'app',
     action: 'backend_mode',
     details: { source: import.meta.env.VITE_USE_SUPABASE === 'true' ? 'supabase' : 'mock' },
   })

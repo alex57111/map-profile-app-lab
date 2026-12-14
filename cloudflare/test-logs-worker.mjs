@@ -211,7 +211,7 @@ export default {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS' && url.pathname === '/ingest') return cors(request)
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ ok: true, service: 'map-profile-test-logs' })
+      return json({ ok: true, service: 'map-profile-test-logs', kvBound: Boolean(env.TEST_LOGS), serverTime: new Date().toISOString() })
     }
     if (request.method === 'POST' && url.pathname === '/ingest') {
       if (!env.TEST_LOGS) return json({ error: 'kv_binding_missing' }, 503, request.headers.get('Origin'))
