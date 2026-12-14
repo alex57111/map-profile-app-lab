@@ -87,7 +87,8 @@ export class GPSEngine {
   private sourceLastFixAt = new Map<string, number>()
   private sourceErrors = new Map<string, LocationSourceError>()
   private sourceRestartAt = new Map<string, number>()
-  private lastProbeAt = 0
+  private lastBrowserProbeAt = 0
+  private lastNativeProbeAt = 0
   private stopped = false
   private kalman: KalmanState | null = null
   private headingSmoother = new HeadingSmootherImpl(5)
@@ -152,7 +153,8 @@ export class GPSEngine {
     if (this.stopped || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
     this.resetFilters()
     this.lastRawAt = Date.now()
-    this.lastProbeAt = 0
+    this.lastBrowserProbeAt = 0
+    this.lastNativeProbeAt = 0
     // Возобновляем только источники, которые могли приостановиться в фоне.
     void this.sourceManager?.restart('browser')
     void this.sourceManager?.restart('capacitor-native')
@@ -179,32 +181,38 @@ export class GPSEngine {
       this.opts.onError('lost', 'Нет свежих координат от доступных источников')
     }
 
-    // Не пересоздаём watchPosition по таймеру каждые 2–3 секунды.
-    // Если браузерный watcher молчит, сначала выполняем независимый one-shot probe.
-    if (idle > PROBE_AFTER_MS && now - this.lastProbeAt >= PROBE_AFTER_MS) {
-      this.lastProbeAt = now
-      void this.sourceManager?.probeBrowser()
-    }
-
-    // Перезапуск только действительно зависшего Browser adapter, с ограничением
-    // частоты. Telegram adapter продолжает собственный асинхронный polling.
+    // Каждый источник проверяется независимо: активный Telegram не должен
+    // скрывать отказ Browser/Native и блокировать их восстановление.
     const browserLastFix = Math.max(
       this.sourceLastFixAt.get('browser') ?? 0,
       this.sourceLastFixAt.get('browser-high') ?? 0,
       this.sourceLastFixAt.get('browser-coarse') ?? 0,
     )
-    const browserDenied = this.sourceErrors.get('browser')?.recoverable === false
-    const lastRestart = this.sourceRestartAt.get('browser') ?? 0
-    if (!browserDenied && now - browserLastFix > SOURCE_RESTART_AFTER_MS &&
-      now - lastRestart > SOURCE_RESTART_AFTER_MS) {
+    if (now - browserLastFix > PROBE_AFTER_MS &&
+      now - this.lastBrowserProbeAt >= PROBE_AFTER_MS) {
+      this.lastBrowserProbeAt = now
+      void this.sourceManager?.probeBrowser()
+    }
+
+    const nativeLastFix = this.sourceLastFixAt.get('capacitor-native') ?? 0
+    if (nativeLastFix === 0 || now - nativeLastFix > PROBE_AFTER_MS) {
+      if (now - this.lastNativeProbeAt >= PROBE_AFTER_MS) {
+        this.lastNativeProbeAt = now
+        void this.sourceManager?.probeNative()
+      }
+    }
+
+    // Watchdog runs every 3 s, but re-registers a provider no more often than
+    // every 24 s. Permission state is rechecked by the adapter before restart.
+    const lastBrowserRestart = this.sourceRestartAt.get('browser') ?? 0
+    if (now - browserLastFix > SOURCE_RESTART_AFTER_MS &&
+      now - lastBrowserRestart > SOURCE_RESTART_AFTER_MS) {
       this.sourceRestartAt.set('browser', now)
       void this.sourceManager?.restart('browser')
     }
 
-    const nativeLastFix = this.sourceLastFixAt.get('capacitor-native') ?? 0
-    const nativeDenied = this.sourceErrors.get('capacitor-native')?.recoverable === false
     const nativeRestartAt = this.sourceRestartAt.get('capacitor-native') ?? 0
-    if (!nativeDenied && now - nativeLastFix > SOURCE_RESTART_AFTER_MS &&
+    if ((nativeLastFix === 0 || now - nativeLastFix > SOURCE_RESTART_AFTER_MS) &&
       now - nativeRestartAt > SOURCE_RESTART_AFTER_MS) {
       this.sourceRestartAt.set('capacitor-native', now)
       void this.sourceManager?.restart('capacitor-native')
