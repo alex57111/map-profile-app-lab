@@ -74,13 +74,6 @@ const STALE_AFTER_MS = 15_000      // нет фиксов → статус 'lost
 const PROBE_AFTER_MS = 12_000      // периодический one-shot контроль при молчащем watcher
 const SOURCE_RESTART_AFTER_MS = 24_000 // перезапуск только зависшего источника, не всего GPS
 
-function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(fallback), ms)
-    p.then((v) => { clearTimeout(t); resolve(v) }, () => { clearTimeout(t); resolve(fallback) })
-  })
-}
-
 export class GPSEngine {
   private watchdogId: ReturnType<typeof setInterval> | null = null
   private sourceManager: LocationSourceManager | null = null
