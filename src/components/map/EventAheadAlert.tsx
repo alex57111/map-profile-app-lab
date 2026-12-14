@@ -21,7 +21,7 @@ export function EventAheadAlert({ alerts, onVote, onDismiss }: Props) {
     if (firstId) recordTestLog({ category: 'gps', action: 'gps_alert_displayed', details: {
       eventId: firstId, queueCount: alerts.length,
     } })
-  }, [firstId, alerts.length])
+  }, [firstId])
   if (!first) return null
 
   const cfg = EVENT_TYPE_CONFIG[first.event.type]
