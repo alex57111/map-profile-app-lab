@@ -15,6 +15,8 @@ The publishable key is intended for browser use. A Supabase service-role key mus
 
 Production Pages configuration remains unchanged: `VITE_USE_SUPABASE=false`; production deployments remain disabled.
 
+Preview configuration was verified through the Cloudflare Pages project API after setting the build variables. The production environment was re-read separately and remains on Mock Backend; automatic production deployments remain disabled.
+
 ## Shared road events
 
 - `public.road_events` is the shared persistent source of truth.
