@@ -3,6 +3,7 @@ import { isInsideTelegram, getTelegramWebApp } from '../lib/telegram'
 import { BrowserLocationSource, LocationSourceManager, TelegramLocationSource, type LocationSourceError } from './locationSources'
 import { CapacitorLocationSource, isNativeLocationRuntime } from './nativeLocationSource'
 import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
+import { deriveGpsMotion } from './gpsMotion'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -95,12 +96,13 @@ export class GPSEngine {
   private lastEmitLng = 0
   private lastRawAt = 0        // последний валидный сырой фикс (любой источник)
   private lastGoodAt = 0       // последний фикс с нормальной точностью
+  private lastMotionPosition: GPSPosition | null = null
 
   private jumpRejects = 0
 
   private staleReported = false
   private inTelegram = false
-  private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null }>>()
+  private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null; timestamp: number }>>()
   private selectedSource: string | null = null
   private readonly opts: Required<GPSEngineOptions>
 
@@ -125,14 +127,13 @@ export class GPSEngine {
     void this.sourceManager.start(
       (fix) => {
         if (this.stopped) return
-        this.sourceLastFixAt.set(fix.source, Date.now())
-        this.sourceErrors.delete(fix.source === 'browser-high' || fix.source === 'browser-coarse' ? 'browser' : fix.source)
         this.emit({
           latitude: fix.latitude,
           longitude: fix.longitude,
           accuracy: fix.accuracy,
           heading: fix.heading,
           speed: fix.speed,
+          timestamp: fix.timestamp,
         }, fix.source)
       },
       (error) => this.handleSourceError(error),
@@ -165,6 +166,7 @@ export class GPSEngine {
     this.lastEmitTime = 0
     this.lastGoodAt = 0
     this.headingSmoother.reset()
+    this.lastMotionPosition = null
   }
 
   private watchdog(): void {
@@ -187,6 +189,7 @@ export class GPSEngine {
     // Перезапуск только действительно зависшего Browser adapter, с ограничением
     // частоты. Telegram adapter продолжает собственный асинхронный polling.
     const browserLastFix = Math.max(
+      this.sourceLastFixAt.get('browser') ?? 0,
       this.sourceLastFixAt.get('browser-high') ?? 0,
       this.sourceLastFixAt.get('browser-coarse') ?? 0,
     )
@@ -240,11 +243,12 @@ export class GPSEngine {
     this.sourceRestartAt.clear()
     this.kalman = null
     this.headingSmoother.reset()
+    this.lastMotionPosition = null
   }
 
   private emit(fix: {
     latitude: number; longitude: number; accuracy: number
-    heading: number | null; speed: number | null
+    heading: number | null; speed: number | null; timestamp: number
   }, source: string): void {
     const { latitude, longitude, heading, speed } = fix
     // Мусорные координаты (NaN/вне диапазона) — отбрасываем до всего остального.
@@ -252,15 +256,22 @@ export class GPSEngine {
     if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return
     const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
 
+    // Timestamp источника обязателен для отсечения устаревших cached fixes.
+    const now = Date.now()
+    const timestamp = Number.isFinite(fix.timestamp) && fix.timestamp > 0 ? fix.timestamp : now
+    if (timestamp > now + 5_000 || now - timestamp > 30_000) return
+
     // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
 
-    const now = Date.now()
+    const sourceId = source === 'browser-high' || source === 'browser-coarse' ? 'browser' : source
+    this.sourceLastFixAt.set(source, timestamp)
+    this.sourceErrors.delete(sourceId)
     this.sourceCandidates.set(source, {
       source,
-      fix: { latitude, longitude, accuracy, heading, speed },
+      fix: { latitude, longitude, accuracy, heading, speed, timestamp },
       accuracy,
-      receivedAt: now,
+      receivedAt: timestamp,
     })
     const selected = selectGpsSource(
       Array.from(this.sourceCandidates.values()),
@@ -314,27 +325,23 @@ export class GPSEngine {
     if (now - this.lastEmitTime < this.opts.minIntervalMs) return
     const dist = haversineMetres(this.lastEmitLat, this.lastEmitLng, this.kalman.lat, this.kalman.lng)
     if (this.lastEmitTime > 0 && dist < this.opts.minDistanceM) return
-    const rawHeading = selectedHeading != null && Number.isFinite(selectedHeading)
-      ? selectedHeading : this.derivedHeading(this.kalman.lat, this.kalman.lng)
-    const smoothHeading = this.headingSmoother.push(rawHeading)
+    const motion = deriveGpsMotion(
+      this.lastMotionPosition,
+      { lat: this.kalman.lat, lng: this.kalman.lng, accuracy: selectedAccuracy, timestamp: selected.receivedAt },
+      selectedSpeed,
+      selectedHeading,
+    )
+    const smoothHeading = this.headingSmoother.push(motion.heading)
     const pos: GPSPosition = {
       lat: this.kalman.lat, lng: this.kalman.lng, heading: smoothHeading,
-      speed: selectedSpeed != null && Number.isFinite(selectedSpeed) && selectedSpeed >= 0 ? selectedSpeed : 0,
+      speed: motion.speed,
       accuracy: selectedAccuracy, timestamp: selected.receivedAt,
     }
+    this.lastMotionPosition = pos
     this.lastEmitTime = now
     this.lastEmitLat = this.kalman.lat
     this.lastEmitLng = this.kalman.lng
     this.opts.onPosition(pos)
   }
-
-  private derivedHeading(lat: number, lng: number): number {
-    if (this.lastEmitTime === 0) return 0
-    const dLng = lng - this.lastEmitLng
-    const dLat = lat - this.lastEmitLat
-    const angle = (Math.atan2(dLng, dLat) * 180) / Math.PI
-    return (angle + 360) % 360
-  }
-
 
 }
