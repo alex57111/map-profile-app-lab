@@ -64,6 +64,9 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  // Расчётная позиция допустима только для отображения карты и скорости.
+  // Все геозоны, события, присутствие и маршруты продолжают получать gps.position.
+  const mapDisplayPosition = gps.position ?? gps.estimatedPosition ?? null
   const gpsRef = useRef(gps)
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
@@ -435,7 +438,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     clearRoute(); setDestination(null)
   }, [clearRoute])
 
-  const speedKmh = gps.position ? gps.position.speed * 3.6 : 0
+  const displaySpeed = gps.position ?? gps.estimatedPosition
+  const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
   const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
@@ -463,7 +467,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   return (
     <div style={wrapStyle}>
       <LeafletMap
-        position={gps.position}
+        position={mapDisplayPosition}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
         events={combinedEvents}
