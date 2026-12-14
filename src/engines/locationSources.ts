@@ -276,6 +276,11 @@ export class LocationSourceManager {
     await source?.probe()
   }
 
+  async probeNative(): Promise<void> {
+    const source = this.sources.find((item) => item.id === 'capacitor-native')
+    await source?.probe?.()
+  }
+
   stop(): void { for (const source of this.sources) source.stop() }
   get sourceIds(): string[] { return this.sources.map((source) => source.id) }
 }
