@@ -540,7 +540,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       )}
 
       {speedKmh > 2 && !alertVisible && (
-        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} />
+        <Speedometer speedKmh={speedKmh} limitKmh={speedLimit} estimated={!gps.position && !!gps.estimatedPosition} />
       )}
 
       {routeLoading && (
