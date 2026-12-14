@@ -113,15 +113,11 @@ export class GPSEngine {
     this.stopped = false
     this.lastRawAt = Date.now()
     this.inTelegram = isInsideTelegram()
-    // Browser Geolocation запускается сразу из пользовательского действия во
-    // всех Telegram-клиентах. На Android Telegram LocationManager известен
-    // нестабильным обновлением координат после первого фикса, поэтому там
-    // используем WebView/OS fused location как основной источник. На iOS и
-    // остальных клиентах сохраняем Telegram bridge параллельно как fallback.
-    const telegramPlatform = getTelegramWebApp()?.platform
-    if (this.inTelegram && telegramPlatform !== 'android') {
-      void this.tryStartTelegram()
-    }
+    // Запускаем все доступные независимые источники одновременно на всех
+    // платформах Telegram. LocationManager даёт нативный Telegram fix, а
+    // Web Geolocation передаёт fused-позицию ОС (GNSS/Wi-Fi/сотовая сеть,
+    // если ОС и WebView их предоставляют). Арбитраж выбирает лучший свежий fix.
+    if (this.inTelegram) void this.tryStartTelegram()
     this.startBrowserWatch()
     this.watchdogId = setInterval(() => this.watchdog(), WATCHDOG_MS)
     document.addEventListener('visibilitychange', this.onResume)
@@ -222,9 +218,12 @@ export class GPSEngine {
       try { geo.clearWatch(this.coarseWatchId) } catch { /* ignore */ }
       this.coarseWatchId = null
     }
-    if (!this.inTelegram || Date.now() - this.lastTgFixAt > FALLBACK_AFTER_MS) {
-      this.startBrowserWatch()
-    }
+    // Не отключаем браузерные watchers только потому, что Telegram недавно
+    // вернул координату: это независимые источники, и более точный fix может
+    // прийти от ОС позже. Их постоянное наблюдение дешевле бесконечного
+    // clearWatch/watchPosition цикла.
+    this.startBrowserWatch()
+    if (this.inTelegram) void this.pollTelegram()
   }
 
   private watchdog(): void {
