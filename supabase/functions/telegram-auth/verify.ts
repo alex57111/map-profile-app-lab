@@ -64,7 +64,7 @@ export async function verifyInitDataDetailed(
   const dataCheckString = [...params.entries()]
     .map(([k, v]) => `${k}=${v}`)
     .sort()
-    .join('\\n')
+    .join('\n')
   const secretKey = await hmac('WebAppData', botToken)
   const calc = toHex(await hmac(secretKey, dataCheckString))
   if (!timingSafeEqual(calc, hash)) return { user: null, reason: 'signature_mismatch' }
