@@ -46,10 +46,12 @@ export function setMapZoomPref(z: number): void {
 // при открытии Карты; по умолчанию 500.
 const PROX_R_KEY = 'app_proximity_radius_m'
 export function getProximityRadius(): number {
+  // Close-range confirmation alert: show at approximately 20 metres.
+  // Ignore older stored values outside the deliberately narrow range.
   try {
     const v = parseFloat(localStorage.getItem(PROX_R_KEY) ?? '')
-    return Number.isFinite(v) && v >= 100 && v <= 2000 ? v : 500
-  } catch { return 500 }
+    return Number.isFinite(v) && v >= 15 && v <= 20 ? v : 20
+  } catch { return 20 }
 }
 
 // Смещение автозума, выбранное пользователем щипком (заход 38): целых уровней
