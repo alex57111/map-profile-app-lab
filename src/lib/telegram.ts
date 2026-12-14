@@ -126,10 +126,23 @@ function ensureLocationManagerInited(): Promise<void> {
   if (lm.isInited) return Promise.resolve()
   if (!locationManagerInitPromise) {
     locationManagerInitPromise = new Promise((resolve) => {
-      try {
-        lm.init(() => resolve())
-      } catch {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
         resolve()
+      }
+      const timeout = setTimeout(() => {
+        settled = true
+        // Some Telegram clients never invoke init callback. Permit a later retry.
+        locationManagerInitPromise = null
+        resolve()
+      }, 4_000)
+      try {
+        lm.init(finish)
+      } catch {
+        finish()
       }
     })
   }
