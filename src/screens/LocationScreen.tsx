@@ -149,7 +149,8 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const handleAllowLocation = useCallback(async () => {
     // Native Android permission запрашивается только из явного tap пользователя.
     if (isNativeLocationRuntime() && !(await requestNativeLocationPermission())) {
-      setGateState('denied')
+      // Keep the permission gate visible so the user can retry after enabling
+      // location services or changing the Android app permission.
       return
     }
     // Telegram permission — отдельное разрешение бота; браузерный запрос запускаем
@@ -459,10 +460,14 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     return <LocationPermissionGate onAllow={handleAllowLocation} onDeny={handleDenyLocation} />
   }
   if (gateState === 'denied') {
-    // Telegram.WebApp.close() обычно срабатывает мгновенно — этот экран
-    // видно только в короткую долю секунды до закрытия, либо если close()
-    // по какой-то причине не сработал (например, тестирование в обычном
-    // браузере с вручную подставленным initData).
+    if (isNativeLocationRuntime()) {
+      return (
+        <div style={{ ...wrapStyle, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, padding: 24 }}>
+          <div style={{ color: COLORS.textPrimary, fontSize: 16, textAlign: "center" }}>Для работы карты разреши геолокацию в настройках Android.</div>
+          <button onClick={handleAllowLocation} style={{ padding: "12px 20px", borderRadius: 12, border: 0, background: COLORS.accent, color: "#0F0F0F", fontWeight: 700 }}>Проверить разрешение ещё раз</button>
+        </div>
+      )
+    }
     return (
       <div style={{ ...wrapStyle, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <div style={{ color: COLORS.textSecond, fontSize: 15 }}>Закрываем…</div>
