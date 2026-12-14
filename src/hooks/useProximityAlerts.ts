@@ -72,6 +72,9 @@ export function useProximityAlerts(
     if (!id) return
     pendingRef.current = pendingRef.current.filter((item) => item.id !== id)
     acknowledgedRef.current.add(id)
+    recordTestLog({ category: 'gps', action: 'gps_alert_dismissed', details: {
+      displayedEventId: id, queueCount: pendingRef.current.length, result: 'vote_or_dismiss',
+    } })
     persist()
     buildQueue(knownRef.current, positionRef.current)
   }, [buildQueue, persist])
