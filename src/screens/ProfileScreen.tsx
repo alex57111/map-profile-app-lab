@@ -160,6 +160,11 @@ export function ProfileScreen() {
                 >
                   {lang === "ru" ? "Выйти" : "Log out"}
                 </button>
+                {adminMessage?.success && (
+                  <div role="status" aria-live="polite" style={{ color: COLORS.success, fontSize: FONT.sm, fontWeight: 600 }}>
+                    {adminMessage.text}
+                  </div>
+                )}
               </div>
             ) : (
               <>
