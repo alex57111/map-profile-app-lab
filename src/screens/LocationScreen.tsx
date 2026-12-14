@@ -459,7 +459,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     clearRoute(); setDestination(null)
   }, [clearRoute])
 
-  const displaySpeed = gps.position ?? gps.estimatedPosition
+  const displaySpeed = gps.position
+    ? (currentGpsQuality === 'good' ? gps.position : null)
+    : gps.estimatedPosition
   const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
   const alertVisible = alerts.length > 0 && !addSheetOpen && !selectedEvent && !selecting
   const navActive = !!activeRoute && !alertVisible && !selecting
