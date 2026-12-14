@@ -2,6 +2,7 @@
 import { useEffect, useRef } from "react"
 import { getMapZoomPref, setMapZoomPref, getZoomOffset, setZoomOffset } from "../../lib/settings"
 import { autoZoom } from "../../engines/autoZoom"
+import type { GpsQuality } from "../../engines/gpsQuality"
 import type { CSSProperties } from "react"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
@@ -95,6 +96,7 @@ export const clampZoom = (z: number) => Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_
 
 interface Props {
   position: GPSPosition | null
+  gpsQuality?: GpsQuality
   events: RoadEvent[]
   onlineUsers: OnlineUser[]
   osmCameras?: OsmCamera[]   // статичные камеры из OSM
@@ -116,7 +118,7 @@ interface Props {
 const DEFAULT_CENTER: [number, number] = [55.7558, 37.6176]
 
 export function LeafletMap({
-  position, events, onlineUsers, osmCameras = [],
+  position, gpsQuality = "none", events, onlineUsers, osmCameras = [],
   autoCenter, simulationMode = false, simulationFollow = false, routes, activeRoute, destination, selecting,
   onMapClick, onMapMove, onZoomChange, onEventClick, onRouteClick, mapRef: externalMapRef,
 }: Props) {
@@ -124,6 +126,7 @@ export function LeafletMap({
   const internalMapRef = useRef<L.Map | null>(null)
   const mapRef = externalMapRef ?? internalMapRef
   const ownMarkerRef = useRef<L.Marker | null>(null)
+  const gpsArrowColor = gpsQuality === "good" ? "#16A34A" : gpsQuality === "poor" ? "#EAB308" : "#DC2626"
   const clusterGroupRef = useRef<MCGroup>(null)
   const eventMarkersRef = useRef<Map<string, L.Marker>>(new Map())
   const osmMarkersRef = useRef<Map<string, L.Marker>>(new Map())
@@ -260,7 +263,7 @@ export function LeafletMap({
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
       ownMarkerRef.current = L.marker(latlng, {
-        icon: arrowSvg(position.heading, undefined, OWN_ARROW_SIZE), zIndexOffset: 1000, interactive: false,
+        icon: arrowSvg(position.heading, gpsArrowColor, OWN_ARROW_SIZE), zIndexOffset: 1000, interactive: false,
       }).addTo(map)
     } else {
       ownMarkerRef.current.setLatLng(latlng)
@@ -302,7 +305,7 @@ export function LeafletMap({
         try { map.setView(latlng, map.getZoom(), { animate: false }) } catch { /* карта уничтожена */ }
       }
     }
-  }, [position, simulationMode, simulationFollow]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [position, simulationMode, simulationFollow, gpsArrowColor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Маршруты
   useEffect(() => {
