@@ -72,11 +72,13 @@ export function useMapEvents(_bounds: MapBounds | null) {
 
   const voteOnEvent = useCallback(async (eventId: string, vote: 'yes' | 'no'): Promise<boolean> => {
     try {
-      const accepted = await eventsAdapter.voteOnEvent(eventId, vote)
-      if (!accepted) {
-        recordTestLog({ category: 'business', action: 'event_vote_not_applied', details: { result: 'rate_limited_or_duplicate' } })
-        return false
-      }
+      const result = await eventsAdapter.voteOnEvent(eventId, vote)
+      recordTestLog({ category: 'business', action: 'event_vote_result', details: {
+        eventId, vote, result, backendMode: import.meta.env.VITE_USE_SUPABASE === 'true' ? 'supabase' : 'mock',
+      } })
+      // A duplicate is already a committed vote by this user. Acknowledge it
+      // locally so the alert can close; it does not increment server counters.
+      if (result !== 'accepted' && result !== 'duplicate') return false
       // The RPC result is authoritative. Refresh is a UI consistency fallback,
       // not a condition for reporting a committed vote as accepted.
       await refreshEvents('afterVote')
