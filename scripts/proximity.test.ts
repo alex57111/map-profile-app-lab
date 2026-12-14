@@ -91,7 +91,7 @@ const directEvents = [
   { id: 'second', lat: 0, lng: 0.0001 },
   { id: 'outside', lat: 0, lng: 0.0003 },
 ]
-const directFix = { lat: 0, lng: 0.00005, accuracy: 5 }
+const directFix = { lat: 0, lng: 0.00003, accuracy: 5 }
 const directHits = findNearbyEvents(directEvents, directFix, 20)
 assert.deepEqual(
   directHits.map((hit) => hit.event.id),
