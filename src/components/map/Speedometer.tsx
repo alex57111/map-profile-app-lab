@@ -5,9 +5,10 @@ import { COLORS, FONT, RADIUS } from '../ui/tokens'
 interface Props {
   speedKmh: number
   limitKmh: number | null
+  estimated?: boolean
 }
 
-export function Speedometer({ speedKmh, limitKmh }: Props) {
+export function Speedometer({ speedKmh, limitKmh, estimated = false }: Props) {
   const prevSpeedRef = useRef(speedKmh)
   const [flash, setFlash] = useState(false)
 
@@ -63,6 +64,7 @@ export function Speedometer({ speedKmh, limitKmh }: Props) {
 
   return (
     <div style={wrapStyle}>
+      {estimated && <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: 0.6, color: '#FBBF24', textShadow: '0 1px 3px #000' }}>ОЦЕНКА</div>}
       <div style={dialStyle}>
         <div style={{
           fontSize: 34,
