@@ -55,9 +55,9 @@ const rearmIndex = new GridIndex<typeof event>()
 rearmIndex.upsert(event)
 const rearmEngine = new ProximityEngine(rearmIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
 assert.equal(rearmEngine.update(nearFix, { triggerOnFirstFix: true }).length, 1)
-assert.equal(rearmEngine.update({ ...nearFix, lng: 0.0015, ts: 2_000 }).length, 0)
+assert.equal(rearmEngine.update({ ...nearFix, lng: 0.0015, ts: 5_000 }).length, 0)
 assert.equal(
-  rearmEngine.update({ ...nearFix, ts: 3_000 }).length,
+  rearmEngine.update({ ...nearFix, ts: 8_000 }).length,
   1,
   'the same active event alerts again after leaving and re-entering the radius',
 )
