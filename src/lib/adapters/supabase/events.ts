@@ -2,7 +2,7 @@
 import { db, supabase } from "../../supabase"
 import { Sentry } from "../../sentry"
 import { recordTestLog } from "../../testLog"
-import type { EventsAdapter } from "../interface"
+import type { EventsAdapter, VoteResult } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { applyChange, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
 
@@ -67,16 +67,13 @@ export const supabaseEventsAdapter: EventsAdapter = {
     if (error || !data) throw new Error(String(error?.message ?? "Create event failed"))
     return toEvent(data)
   },
-  async voteOnEvent(eventId: string, vote: VoteValue): Promise<boolean> {
+  async voteOnEvent(eventId: string, vote: VoteValue): Promise<VoteResult> {
     // Explicit result avoids treating silent legacy RPC returns as success.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (db as any).rpc("vote_on_event_result", { p_event_id: eventId, p_vote: vote === "yes" })
     if (error) throw new Error(String(error.message))
-    // A duplicate means this user already recorded the same vote. Treat it as
-    // completed so a persisted alert can recover after a reload between commit
-    // and local queue acknowledgement.
-    if (data === "accepted" || data === "duplicate") return true
-    if (data === "rate_limited" || data === "too_many" || data === "not_found") return false
+    if (data === "accepted" || data === "duplicate" || data === "rate_limited" ||
+        data === "too_many" || data === "not_found") return data as VoteResult
     throw new Error("Unexpected vote result from backend")
   },
   async confirmEventRelevant(eventId: string): Promise<boolean> {
