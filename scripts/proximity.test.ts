@@ -7,7 +7,11 @@ const nearFix = { lat: 0, lng: 0.0005, heading: null, speed: 0, accuracy: 5, ts:
 const normalIndex = new GridIndex<typeof event>()
 normalIndex.upsert(event)
 const normalEngine = new ProximityEngine(normalIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
-assert.equal(normalEngine.update(nearFix).length, 0, 'real GPS startup inside radius stays silent')
+assert.equal(
+  normalEngine.update(nearFix, { triggerOnFirstFix: true }).length,
+  1,
+  'real GPS startup inside radius triggers an alert',
+)
 
 const simulatorIndex = new GridIndex<typeof event>()
 simulatorIndex.upsert(event)
@@ -33,4 +37,14 @@ assert.equal(
   'approaching from outside the radius triggers an alert',
 )
 
-console.log('proximity: 3 checks passed')
+
+const oppositeHeadingIndex = new GridIndex<typeof event & { heading: number }>()
+oppositeHeadingIndex.upsert({ ...event, heading: 180 })
+const oppositeHeadingEngine = new ProximityEngine(oppositeHeadingIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
+assert.equal(
+  oppositeHeadingEngine.update({ ...nearFix, heading: 0, speed: 5 }, { triggerOnFirstFix: true }).length,
+  1,
+  'event heading mismatch must not suppress a proximity alert',
+)
+
+console.log('proximity: 4 checks passed')
