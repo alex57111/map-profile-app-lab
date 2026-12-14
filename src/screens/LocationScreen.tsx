@@ -29,6 +29,7 @@ import { useNearbyEventCounts } from "../hooks/useNearbyEventCounts"
 import { loadLastFix } from "../lib/lastFix"
 import { useEventsAhead } from "../hooks/useEventsAhead"
 import { useProximityAlerts } from "../hooks/useProximityAlerts"
+import { useRoadSnappedPosition } from "../hooks/useRoadSnappedPosition"
 import { ProximityToast } from "../components/map/ProximityToast"
 import { useSpeedLimit } from "../hooks/useSpeedLimit"
 import { useRoute, type Route } from "../hooks/useRoute"
@@ -65,15 +66,15 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
-  // Расчётная позиция допустима только для отображения карты и скорости.
-  // Все геозоны, события, присутствие и маршруты продолжают получать gps.position.
-  const mapDisplayPosition = gps.position ?? gps.estimatedPosition ?? null
+  // Road matching is display-only. GPS TEST keeps its exact simulated coordinate;
+  // all proximity, speed, presence and route calculations use the raw GPS fix.
+  const mapDisplayPosition = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
   const gpsRef = useRef(gps)
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
   authStatusRef.current = authStatus
   const currentGpsQuality = gpsQuality(gps, Date.now())
-  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now())
+  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now(), gps.simulated)
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
@@ -201,7 +202,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [mapCenter, setMapCenter] = useState<Coords>(startCenter)
   const [zoom, setZoom] = useState(14)
 
-  const { events, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
+  const { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = [...events, ...osmZones]
@@ -353,21 +354,30 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     type: EventType,
     coords: Coords,
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
-  ) => {
-    const hasGoodGps = () => authStatusRef.current === 'authenticated' && canCreateManualEvent(gpsRef.current, Date.now())
-    if (!hasGoodGps()) {
-      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_not_good' } })
-      return
+  ): Promise<boolean> => {
+    const hasValidFix = () => authStatusRef.current === 'authenticated' &&
+      canCreateManualEvent(gpsRef.current, Date.now(), gpsRef.current.simulated)
+    if (!hasValidFix()) {
+      recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_or_telegram_auth_not_ready' } })
+      return false
     }
-    recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type } })
+    recordTestLog({ category: 'business', action: 'event_create_started', screen: 'map', details: { eventType: type, source: gpsRef.current.simulated ? 'simulator' : 'gps' } })
     try {
-      // Привязка к дороге (≤40 м, таймаут 2.5 с); при неудаче — точка как есть.
-      const snapped = await snapToRoad(coords)
-      if (!hasGoodGps()) {
-        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
-        return
+      let at = coords
+      // GPS TEST is intentionally exact: no network road matching and no coordinate drift.
+      // Real user-selected points must be snapped to a road; never silently save a house/yard point.
+      if (!gpsRef.current.simulated) {
+        const snapped = await snapToRoad(coords, 200)
+        if (!snapped) {
+          recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'road_not_found' } })
+          return false
+        }
+        at = { lat: snapped.lat, lng: snapped.lng }
       }
-      const at = snapped ?? coords
+      if (!hasValidFix()) {
+        recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_lost_before_commit' } })
+        return false
+      }
       await createEvent({
         type, lat: at.lat, lng: at.lng,
         description: options?.description,
@@ -377,14 +387,13 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         zoneLimitKmh: options?.zoneLimitKmh,
       })
     } catch (e) {
-      // useMapEvents.createEvent уже отправляет ошибку в Sentry и ре-бросает её —
-      // здесь просто не даём sheet закрыться, чтобы пользователь видел, что
-      // создание не удалось, и мог повторить попытку.
       recordTestLog({ category: 'business', action: 'event_create_failed', screen: 'map', details: { eventType: type, result: 'error' } })
-      return
+      Sentry.captureException(e, { tags: { op: 'LocationScreen.handleCreateEvent' } })
+      return false
     }
     recordTestLog({ category: 'business', action: 'event_create_succeeded', screen: 'map', details: { eventType: type, result: 'success' } })
     setAddSheetOpen(false); setPendingCoords(null)
+    return true
   }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
