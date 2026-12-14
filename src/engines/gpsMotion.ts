@@ -93,11 +93,9 @@ export function deriveGpsMotion(
       ? derivedSpeed
       : 0
 
-  const heading = speed >= MIN_HEADING_SPEED_MPS && moving && plausibleDerivedSpeed
-    ? bearingDegrees(previous, current)
-    : speed >= MIN_HEADING_SPEED_MPS && safeReportedHeading !== null
-      ? safeReportedHeading
-      : previous.heading
+  const heading = speed >= MIN_HEADING_SPEED_MPS
+    ? safeReportedHeading ?? (moving && plausibleDerivedSpeed ? bearingDegrees(previous, current) : previous.heading)
+    : previous.heading
 
   return { speed, heading }
 }
