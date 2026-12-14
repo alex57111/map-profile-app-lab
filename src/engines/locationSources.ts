@@ -22,6 +22,7 @@ export interface LocationSource {
   start(onFix: (fix: LocationFix) => void, onError: (error: LocationSourceError) => void): Promise<void>
   stop(): void
   restart(): Promise<void>
+  probe?(): Promise<void>
 }
 
 function fromTelegram(data: TelegramLocationData): Omit<LocationFix, 'source'> {
