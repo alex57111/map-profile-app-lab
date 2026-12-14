@@ -1,5 +1,5 @@
 
-import { useEffect, useCallback, useState, useRef } from "react"
+import { useEffect, useCallback, useState, useRef, useMemo } from "react"
 import type { CSSProperties } from "react"
 import L from "leaflet"
 import { LeafletMap, RecenterButton, MAP_MIN_ZOOM, MAP_MAX_ZOOM, clampZoom } from "../components/map/LeafletMap"
@@ -212,7 +212,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
-  const combinedEvents = [...events, ...osmZones]
+  const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])
   // Оповещения о событиях (заход 37). Основной — новый модуль
   // useProximityAlerts (срабатывание по пересечению радиуса). Старый
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
