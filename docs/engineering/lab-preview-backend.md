@@ -11,7 +11,7 @@ Preview build variables:
 - `VITE_SUPABASE_URL`: the test project's API URL
 - `VITE_SUPABASE_ANON_KEY`: the test project's public publishable key
 
-The publishable key is intended for browser use. A Supabase service-role key must never be placed in Vite variables or client bundles.
+The publishable key is intended for browser use. Cloudflare stores Preview build variables as encrypted Pages variables so they are available to the Vite build. This does not make them private in the browser bundle: the Supabase publishable key and project URL are public client configuration, never service-role credentials. A Supabase service-role key must never be placed in Vite variables or client bundles.
 
 Production Pages configuration remains unchanged: `VITE_USE_SUPABASE=false`; production deployments remain disabled.
 
