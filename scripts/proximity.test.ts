@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { DEFAULT_CFG, GridIndex, ProximityEngine } from '../src/engines/proximity/index.ts'
+import { DEFAULT_CFG, findNearbyEvents, GridIndex, ProximityEngine } from '../src/engines/proximity/index.ts'
 
 const event = { id: 'event-1', lat: 0, lng: 0 }
 const nearFix = { lat: 0, lng: 0.0005, heading: null, speed: 0, accuracy: 5, ts: 1_000 }
@@ -85,4 +85,23 @@ assert.equal(
   'event heading mismatch must not suppress a proximity alert',
 )
 
-console.log('proximity: 6 scenarios passed')
+// Direct 20m check is independent of heading and previous approach history.
+const directEvents = [
+  { id: 'closest', lat: 0, lng: 0 },
+  { id: 'second', lat: 0, lng: 0.0001 },
+  { id: 'outside', lat: 0, lng: 0.0003 },
+]
+const directFix = { lat: 0, lng: 0.00005, accuracy: 5 }
+const directHits = findNearbyEvents(directEvents, directFix, 20)
+assert.deepEqual(
+  directHits.map((hit) => hit.event.id),
+  ['closest', 'second'],
+  'every active event within 20m is returned, nearest first, without requiring a previous approach fix',
+)
+assert.equal(
+  findNearbyEvents(directEvents, { ...directFix, accuracy: 80 }, 20).length,
+  0,
+  'poor GPS accuracy must not create false close-range alerts',
+)
+
+console.log('proximity: 8 scenarios passed')
