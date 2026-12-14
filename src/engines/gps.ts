@@ -341,7 +341,7 @@ export class GPSEngine {
     const pos: GPSPosition = {
       lat: this.kalman.lat, lng: this.kalman.lng, heading: smoothHeading,
       speed: motion.speed,
-      accuracy: selectedAccuracy, timestamp: selected.receivedAt,
+      accuracy: selectedAccuracy, timestamp: selected.receivedAt, source: selected.source,
     }
     this.lastMotionPosition = pos
     this.lastEmitTime = now
