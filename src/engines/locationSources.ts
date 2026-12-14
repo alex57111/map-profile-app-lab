@@ -108,6 +108,7 @@ export class BrowserLocationSource implements LocationSource {
   private running = false
   private denied = false
   private permissionStatus: PermissionStatus | null = null
+  private generation = 0
   private onFix?: (fix: LocationFix) => void
   private onError?: (error: LocationSourceError) => void
 
@@ -117,11 +118,11 @@ export class BrowserLocationSource implements LocationSource {
     if (state === 'granted' && this.running) void this.restart()
   }
 
-  private async observePermission(): Promise<void> {
+  private async observePermission(generation: number): Promise<void> {
     if (typeof navigator === 'undefined' || !navigator.permissions?.query) return
     try {
       const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName })
-      if (!this.running) return
+      if (!this.running || generation !== this.generation) return
       this.permissionStatus?.removeEventListener('change', this.onPermissionChange)
       this.permissionStatus = status
       this.denied = status.state === 'denied'
@@ -134,10 +135,11 @@ export class BrowserLocationSource implements LocationSource {
   async start(onFix: (fix: LocationFix) => void, onError: (error: LocationSourceError) => void): Promise<void> {
     if (this.running) return
     this.running = true
+    const generation = ++this.generation
     this.onFix = onFix
     this.onError = onError
-    await this.observePermission()
-    if (!this.running) return
+    await this.observePermission(generation)
+    if (!this.running || generation !== this.generation) return
     if (this.denied) {
       onError({ source: this.id, message: 'Доступ к геолокации запрещён в настройках браузера', recoverable: false })
       return
@@ -233,6 +235,7 @@ export class BrowserLocationSource implements LocationSource {
 
   stop(): void {
     this.running = false
+    this.generation += 1
     this.permissionStatus?.removeEventListener('change', this.onPermissionChange)
     this.permissionStatus = null
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
