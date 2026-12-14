@@ -1,6 +1,7 @@
 import type { GPSPosition, GPSStatus } from '../types/geo'
 import { isInsideTelegram, getTelegramWebApp } from '../lib/telegram'
 import { BrowserLocationSource, LocationSourceManager, TelegramLocationSource, type LocationSourceError } from './locationSources'
+import { CapacitorLocationSource, isNativeLocationRuntime } from './nativeLocationSource'
 import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 
 export type GPSCallback = (pos: GPSPosition) => void
@@ -116,6 +117,7 @@ export class GPSEngine {
     this.sourceErrors.clear()
     const sources = [
       ...(this.inTelegram ? [new TelegramLocationSource()] : []),
+      ...(isNativeLocationRuntime() ? [new CapacitorLocationSource()] : []),
       new BrowserLocationSource(),
     ]
     this.sourceManager = new LocationSourceManager(sources)
@@ -152,6 +154,7 @@ export class GPSEngine {
     this.lastProbeAt = 0
     // Возобновляем только источники, которые могли приостановиться в фоне.
     void this.sourceManager?.restart('browser')
+    void this.sourceManager?.restart('capacitor-native')
   }
 
   private resetFilters(): void {
@@ -193,6 +196,15 @@ export class GPSEngine {
       now - lastRestart > SOURCE_RESTART_AFTER_MS) {
       this.sourceRestartAt.set('browser', now)
       void this.sourceManager?.restart('browser')
+    }
+
+    const nativeLastFix = this.sourceLastFixAt.get('capacitor-native') ?? 0
+    const nativeDenied = this.sourceErrors.get('capacitor-native')?.recoverable === false
+    const nativeRestartAt = this.sourceRestartAt.get('capacitor-native') ?? 0
+    if (!nativeDenied && now - nativeLastFix > SOURCE_RESTART_AFTER_MS &&
+      now - nativeRestartAt > SOURCE_RESTART_AFTER_MS) {
+      this.sourceRestartAt.set('capacitor-native', now)
+      void this.sourceManager?.restart('capacitor-native')
     }
   }
 
