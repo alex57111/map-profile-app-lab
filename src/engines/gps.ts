@@ -113,13 +113,14 @@ export class GPSEngine {
     this.stopped = false
     this.lastRawAt = Date.now()
     this.inTelegram = isInsideTelegram()
-    // Внутри Telegram предпочитаем нативный LocationManager (Bot API 8.0+) —
-    // обычный navigator.geolocation внутри Telegram WebView во многих
-    // версиях клиента не работает (не триггерит системный запрос доступа).
-    // navigator.geolocation подключается как запасной, только если Telegram
-    // молчит (см. watchdog) — чтобы не вызывать лишних системных запросов.
+    // В Telegram запускаем оба независимых источника сразу из пользовательского
+    // действия. На Android LocationManager может вернуть один фикс и затем
+    // повторять его без реального обновления; ожидание его полного отказа
+    // оставляло приложение без живого browser GPS. Web Geolocation использует
+    // разрешение ОС/WebView и работает параллельно с Telegram bridge.
     if (this.inTelegram) {
       void this.tryStartTelegram()
+      this.startBrowserWatch()
     } else {
       this.startBrowserWatch()
     }
