@@ -48,12 +48,18 @@ export function CitySelectAlert({ onConfirm, onClose }: Props) {
     <div style={{
       position: 'fixed', inset: 0, zIndex: 900,
       backgroundColor: 'rgba(0,0,0,0.55)',
-      display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: '12px',
+      paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
+      paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
     }} onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%', maxWidth: 420,
+          maxHeight: 'calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
+          display: 'flex', flexDirection: 'column', minHeight: 0,
+          boxSizing: 'border-box',
           backgroundColor: COLORS.bgCard,
           borderRadius: `${RADIUS.lg}px ${RADIUS.lg}px 0 0`,
           padding: SPACING.lg,
@@ -82,7 +88,11 @@ export function CitySelectAlert({ onConfirm, onClose }: Props) {
           <span>{allChecked ? '☑' : '☐'}</span> Выбрать все
         </button>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: SPACING.md }}>
+        <div style={{
+          display: 'flex', flexDirection: 'column', gap: 2, marginBottom: SPACING.md,
+          minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
+          flex: '1 1 auto',
+        }}>
           {CITY_OPTIONS.map((city) => (
             <button
               key={city.id}
@@ -102,7 +112,12 @@ export function CitySelectAlert({ onConfirm, onClose }: Props) {
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: SPACING.md }}>
+        <div style={{
+          display: 'flex', gap: SPACING.md, flexShrink: 0,
+          position: 'sticky', bottom: 0,
+          paddingTop: SPACING.sm,
+          backgroundColor: COLORS.bgCard,
+        }}>
           <button
             onClick={onClose}
             style={{
