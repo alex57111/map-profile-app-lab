@@ -7,6 +7,8 @@ export interface LocationFix {
   heading: number | null
   speed: number | null
   timestamp: number
+  /** 'provider' means the source supplied a measurement timestamp; 'received' means client receipt time. */
+  timestampOrigin: 'provider' | 'received'
   source: string
 }
 
@@ -32,7 +34,9 @@ function fromTelegram(data: TelegramLocationData): Omit<LocationFix, 'source'> {
     accuracy: data.horizontal_accuracy ?? 30,
     heading: data.course,
     speed: data.speed,
+    // Telegram LocationData has no measurement timestamp: this is receipt time only.
     timestamp: Date.now(),
+    timestampOrigin: 'received',
   }
 }
 
@@ -102,6 +106,20 @@ export class TelegramLocationSource implements LocationSource {
   }
 }
 
+function fromBrowser(raw: GeolocationPosition, source: string): LocationFix {
+  const hasProviderTimestamp = Number.isFinite(raw.timestamp) && raw.timestamp > 0
+  return {
+    latitude: raw.coords.latitude,
+    longitude: raw.coords.longitude,
+    accuracy: raw.coords.accuracy,
+    heading: raw.coords.heading,
+    speed: raw.coords.speed,
+    timestamp: hasProviderTimestamp ? raw.timestamp : Date.now(),
+    timestampOrigin: hasProviderTimestamp ? 'provider' : 'received',
+    source,
+  }
+}
+
 export class BrowserLocationSource implements LocationSource {
   readonly id = 'browser'
   private watchIds: number[] = []
@@ -113,6 +131,7 @@ export class BrowserLocationSource implements LocationSource {
   private onError?: (error: LocationSourceError) => void
 
   private onPermissionChange = (): void => {
+    if (!this.running) return
     const state = this.permissionStatus?.state
     this.denied = state === 'denied'
     if (state === 'granted' && this.running) void this.restart()
@@ -138,42 +157,32 @@ export class BrowserLocationSource implements LocationSource {
     const generation = ++this.generation
     this.onFix = onFix
     this.onError = onError
-    await this.observePermission(generation)
-    if (!this.running || generation !== this.generation) return
-    if (this.denied) {
-      onError({ source: this.id, message: 'Доступ к геолокации запрещён в настройках браузера', recoverable: false })
-      return
-    }
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
     if (!geo) {
       onError({ source: this.id, message: 'Browser Geolocation недоступен', recoverable: false })
       return
     }
 
-    this.addWatcher(geo, { enableHighAccuracy: false, maximumAge: 5_000, timeout: 12_000 })
-    this.addWatcher(geo, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 })
+    // Register both watchers immediately. Permissions API is optional and may
+    // be slow or unsupported in Telegram WebView; it must never gate GPS startup.
+    this.addWatcher(geo, { enableHighAccuracy: false, maximumAge: 5_000, timeout: 12_000 }, generation)
+    this.addWatcher(geo, { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 }, generation)
+    void this.observePermission(generation)
   }
 
   private addWatcher(
     geo: Geolocation,
     options: PositionOptions,
+    generation: number,
   ): void {
     try {
       const id = geo.watchPosition(
         (raw) => {
-          if (!this.running) return
-          this.onFix?.({
-            latitude: raw.coords.latitude,
-            longitude: raw.coords.longitude,
-            accuracy: raw.coords.accuracy,
-            heading: raw.coords.heading,
-            speed: raw.coords.speed,
-            timestamp: raw.timestamp || Date.now(),
-            source: options.enableHighAccuracy ? 'browser-high' : 'browser-coarse',
-          })
+          if (!this.running || generation !== this.generation) return
+          this.onFix?.(fromBrowser(raw, options.enableHighAccuracy ? 'browser-high' : 'browser-coarse'))
         },
         (error) => {
-          if (!this.running) return
+          if (!this.running || generation !== this.generation) return
           const denied = error.code === error.PERMISSION_DENIED
           this.denied = this.denied || denied
           this.onError?.({
@@ -198,6 +207,7 @@ export class BrowserLocationSource implements LocationSource {
   async probe(): Promise<void> {
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
     if (!this.running || !geo || this.denied) return
+    const generation = this.generation
     await new Promise<void>((resolve) => {
       let settled = false
       const finish = () => { if (!settled) { settled = true; resolve() } }
@@ -205,19 +215,12 @@ export class BrowserLocationSource implements LocationSource {
       geo.getCurrentPosition(
         (raw) => {
           clearTimeout(timeout)
-          if (this.running) this.onFix?.({
-            latitude: raw.coords.latitude,
-            longitude: raw.coords.longitude,
-            accuracy: raw.coords.accuracy,
-            heading: raw.coords.heading,
-            speed: raw.coords.speed,
-            timestamp: raw.timestamp || Date.now(),
-            source: this.id,
-          })
+          if (this.running && generation === this.generation) this.onFix?.(fromBrowser(raw, this.id))
           finish()
         },
         (error) => {
           clearTimeout(timeout)
+          if (!this.running || generation !== this.generation) { finish(); return }
           const denied = error.code === error.PERMISSION_DENIED
           this.denied = this.denied || denied
           this.onError?.({
