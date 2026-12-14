@@ -106,14 +106,41 @@ export class BrowserLocationSource implements LocationSource {
   private watchIds: number[] = []
   private running = false
   private denied = false
+  private permissionStatus: PermissionStatus | null = null
   private onFix?: (fix: LocationFix) => void
   private onError?: (error: LocationSourceError) => void
+
+  private onPermissionChange = (): void => {
+    const state = this.permissionStatus?.state
+    this.denied = state === 'denied'
+    if (state === 'granted' && this.running) void this.restart()
+  }
+
+  private async observePermission(): Promise<void> {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return
+    try {
+      const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName })
+      if (!this.running) return
+      this.permissionStatus?.removeEventListener('change', this.onPermissionChange)
+      this.permissionStatus = status
+      this.denied = status.state === 'denied'
+      status.addEventListener('change', this.onPermissionChange)
+    } catch {
+      // Safari/WebView may not expose geolocation permission queries.
+    }
+  }
 
   async start(onFix: (fix: LocationFix) => void, onError: (error: LocationSourceError) => void): Promise<void> {
     if (this.running) return
     this.running = true
     this.onFix = onFix
     this.onError = onError
+    await this.observePermission()
+    if (!this.running) return
+    if (this.denied) {
+      onError({ source: this.id, message: 'Доступ к геолокации запрещён в настройках браузера', recoverable: false })
+      return
+    }
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
     if (!geo) {
       onError({ source: this.id, message: 'Browser Geolocation недоступен', recoverable: false })
@@ -205,6 +232,8 @@ export class BrowserLocationSource implements LocationSource {
 
   stop(): void {
     this.running = false
+    this.permissionStatus?.removeEventListener('change', this.onPermissionChange)
+    this.permissionStatus = null
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
     if (geo) for (const id of this.watchIds) {
       try { geo.clearWatch(id) } catch { /* source already stopped */ }
@@ -213,10 +242,13 @@ export class BrowserLocationSource implements LocationSource {
   }
 
   async restart(): Promise<void> {
-    if (this.denied) return
+    // Не повторяем бесполезные запросы, если браузер явно сообщает denied.
+    // Если Permissions API недоступен, периодический watchdog всё же пробует восстановить источник.
+    if (this.denied && this.permissionStatus?.state === 'denied') return
     const onFix = this.onFix
     const onError = this.onError
     if (!onFix || !onError) return
+    this.denied = false
     this.stop()
     await this.start(onFix, onError)
   }
