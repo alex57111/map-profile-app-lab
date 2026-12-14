@@ -1,7 +1,7 @@
 // Запуск: deno test --allow-none supabase/functions/telegram-auth/verify_test.ts
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { derivePassword, displayNameOf, tgEmail, verifyInitData } from './verify.ts'
+import { derivePassword, displayNameOf, tgEmail, verifyInitData, verifyInitDataDetailed } from './verify.ts'
 
 const TOKEN = '123456:TEST-token_not_real'
 const NOW = 1_800_000_000
@@ -15,6 +15,15 @@ function sign(fields: Record<string, string>, token = TOKEN): string {
 }
 const user = JSON.stringify({ id: 4242, first_name: 'Алексей', last_name: 'К', username: 'alex' })
 const base = { auth_date: String(NOW - 60), query_id: 'AAH', user }
+
+Deno.test('диагностика initData возвращает только безопасную категорию ошибки', async () => {
+  assert.equal((await verifyInitDataDetailed('', TOKEN, NOW)).reason, 'empty')
+  assert.equal((await verifyInitDataDetailed('auth_date=1', TOKEN, NOW)).reason, 'missing_hash')
+  assert.equal((await verifyInitDataDetailed('hash=bad', TOKEN, NOW)).reason, 'malformed_hash')
+  assert.equal((await verifyInitDataDetailed(sign(base, '999:OTHER'), TOKEN, NOW)).reason, 'signature_mismatch')
+  assert.equal((await verifyInitDataDetailed(sign({ ...base, auth_date: String(NOW - 90_000) }), TOKEN, NOW)).reason, 'expired')
+  assert.equal((await verifyInitDataDetailed(sign({ ...base, auth_date: String(NOW + 4_000) }), TOKEN, NOW)).reason, 'future_auth_date')
+})
 
 Deno.test('валидная подпись → пользователь', async () => {
   const u = await verifyInitData(sign(base), TOKEN, NOW)
