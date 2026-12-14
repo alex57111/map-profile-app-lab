@@ -7,181 +7,165 @@ import type { EventAlert } from './useEventsAhead'
 import { getProximityRadius } from '../lib/settings'
 import { installAudioUnlock, notifyProximity } from '../lib/alertFeedback'
 import { Sentry } from '../lib/sentry'
-import { getTelegramWebApp } from '../lib/telegram'
 
-// Новый модуль оповещений (заход 37). Работает РЯДОМ с useEventsAhead:
-// любая ошибка здесь → failed=true, и LocationScreen возвращается на старый
-// хук (см. LocationScreen.tsx). Сам старый хук не менялся.
+export interface ProximityAlert extends EventAlert { dir: 'ahead' | 'near'; count: number }
+interface PendingAlert { id: string; dir: 'ahead' | 'near' }
+interface StoredAlertState { pending: PendingAlert[]; acknowledged: string[] }
 
-export interface ProximityAlert extends EventAlert {
-  dir: 'ahead' | 'near'
-  /** Сколько однотипных событий (≤50 м друг от друга) схлопнуто в это. */
-  count: number
+const STORAGE_KEY = 'event_alert_queue_v2'
+const MAX_ACCURACY_M = 50
+const HYSTERESIS_M = 100
+
+function readStoredState(): StoredAlertState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return { pending: [], acknowledged: [] }
+    const value = JSON.parse(raw) as Partial<StoredAlertState>
+    return {
+      pending: Array.isArray(value.pending) ? value.pending.filter((item): item is PendingAlert =>
+        !!item && typeof item.id === 'string' && (item.dir === 'ahead' || item.dir === 'near')) : [],
+      acknowledged: Array.isArray(value.acknowledged) ? value.acknowledged.filter((id): id is string => typeof id === 'string') : [],
+    }
+  } catch { return { pending: [], acknowledged: [] } }
 }
 
-interface Active { event: RoadEvent; dir: 'ahead' | 'near'; count: number }
-
-const AUTO_DISMISS_MS = 8_000
-const CLUSTER_M = 50
-const MAX_ALERTS = 3
-
-function cluster(hits: Hit<RoadEvent>[]): Active[] {
-  const out: Active[] = []
-  for (const h of hits) {
-    const twin = out.find(
-      (a) => a.event.type === h.event.type &&
-        haversineMetres(a.event.lat, a.event.lng, h.event.lat, h.event.lng) <= CLUSTER_M
-    )
-    if (twin) twin.count += 1
-    else out.push({ event: h.event, dir: h.dir, count: 1 })
-  }
-  return out
+function persistState(state: StoredAlertState): void {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* private mode / storage quota */ }
 }
 
 export function useProximityAlerts(
-  position: GPSPosition | null,
-  events: RoadEvent[],
-  simulationMode = false,
-): { alerts: ProximityAlert[]; dismiss: () => void; failed: boolean } {
-  const [active, setActive] = useState<Active[]>([])
+  position: GPSPosition | null, events: RoadEvent[], simulationMode = false,
+): { alerts: ProximityAlert[]; dismiss: (eventId?: string) => void; failed: boolean } {
+  const initial = useRef<StoredAlertState | null>(null)
+  if (initial.current === null) initial.current = readStoredState()
+  const [active, setActive] = useState<ProximityAlert[]>([])
   const [failed, setFailed] = useState(false)
   const failedRef = useRef(false)
   const coreRef = useRef<{ index: GridIndex<RoadEvent>; engine: ProximityEngine<RoadEvent> } | null>(null)
   const knownRef = useRef(new Map<string, RoadEvent>())
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingRef = useRef<PendingAlert[]>(initial.current.pending)
+  const acknowledgedRef = useRef<Set<string>>(new Set(initial.current.acknowledged))
   const positionRef = useRef(position)
+  const lastEngineTimestampRef = useRef(0)
   positionRef.current = position
-  const previousSimulationRef = useRef(false)
 
-  const fail = useCallback((op: string, e: unknown) => {
+  const persist = useCallback(() => persistState({
+    pending: pendingRef.current, acknowledged: [...acknowledgedRef.current],
+  }), [])
+
+  const fail = useCallback((op: string, error: unknown) => {
     if (failedRef.current) return
     failedRef.current = true
     setFailed(true)
-    setActive([])
-    Sentry.captureException(e, { tags: { op: `useProximityAlerts.${op}` } })
+    Sentry.captureException(error, { tags: { op: `useProximityAlerts.${op}` } })
   }, [])
 
-  const dismiss = useCallback(() => {
-    if (timerRef.current) clearTimeout(timerRef.current)
-    setActive([])
+  const buildQueue = useCallback((eventMap: Map<string, RoadEvent>, current: GPSPosition | null) => {
+    const next = pendingRef.current.map((item) => {
+      const event = eventMap.get(item.id)
+      if (!event) return null
+      return {
+        event, dir: item.dir, count: 1,
+        distanceM: current ? haversineMetres(current.lat, current.lng, event.lat, event.lng) : 0,
+      } satisfies ProximityAlert
+    }).filter((item): item is ProximityAlert => item !== null)
+      .sort((a, b) => a.distanceM - b.distanceM)
+    setActive(next)
   }, [])
+
+  const dismiss = useCallback((eventId?: string) => {
+    const id = eventId ?? pendingRef.current[0]?.id
+    if (!id) return
+    pendingRef.current = pendingRef.current.filter((item) => item.id !== id)
+    acknowledgedRef.current.add(id)
+    persist()
+    buildQueue(knownRef.current, positionRef.current)
+  }, [buildQueue, persist])
 
   const publishHits = useCallback((hits: Hit<RoadEvent>[]) => {
     if (hits.length === 0) return
-    const batch = cluster(hits)
-    setActive((prev) => {
-      const ids = new Set(batch.map((b) => b.event.id))
-      return [...batch, ...prev.filter((p) => !ids.has(p.event.id))].slice(0, MAX_ALERTS)
-    })
-    if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setActive([]), AUTO_DISMISS_MS)
-    const first = batch[0]!
-    const label = EVENT_TYPE_CONFIG[first.event.type].label
-    const dist = Math.round(hits[0]!.distanceM / 10) * 10
-    notifyProximity(`${first.dir === 'ahead' ? 'Впереди' : 'Рядом'} ${label}, ${dist} метров`)
-  }, [])
+    const acknowledged = acknowledgedRef.current
+    const pendingIds = new Set(pendingRef.current.map((item) => item.id))
+    const newHits = hits.filter((hit) => !acknowledged.has(hit.event.id) && !pendingIds.has(hit.event.id))
+      .sort((a, b) => a.distanceM - b.distanceM)
+    for (const hit of newHits) {
+      pendingRef.current.push({ id: hit.event.id, dir: hit.dir })
+      pendingIds.add(hit.event.id)
+    }
+    if (newHits.length > 0) {
+      persist()
+      const first = newHits[0]!
+      notifyProximity(`${first.dir === 'ahead' ? 'Впереди' : 'Рядом'} ${EVENT_TYPE_CONFIG[first.event.type].label}, ${Math.round(first.distanceM)} метров`)
+    }
+    buildQueue(knownRef.current, positionRef.current)
+  }, [buildQueue, persist])
 
-  // Звук: разблокировка по тапу пользователя.
+  const updateEngine = useCallback((current: GPSPosition) => {
+    if (!coreRef.current || current.accuracy > MAX_ACCURACY_M) return
+    const ts = Math.max(current.timestamp, lastEngineTimestampRef.current + 1)
+    lastEngineTimestampRef.current = ts
+    const hits = coreRef.current.engine.update({
+      lat: current.lat, lng: current.lng, heading: current.heading,
+      speed: current.speed, accuracy: current.accuracy, ts,
+    }, { triggerOnFirstFix: true })
+    publishHits(hits)
+
+    const rearmDistance = getProximityRadius() + HYSTERESIS_M
+    for (const id of [...acknowledgedRef.current]) {
+      const event = knownRef.current.get(id)
+      if (!event || haversineMetres(current.lat, current.lng, event.lat, event.lng) > rearmDistance) {
+        acknowledgedRef.current.delete(id)
+      }
+    }
+    persist()
+    buildQueue(knownRef.current, current)
+  }, [buildQueue, persist, publishHits])
+
   useEffect(() => installAudioUnlock(), [])
 
-  // Возврат в приложение (Telegram activated / видимая вкладка): история трека
-  // устарела — тихая ресинхронизация, без алертов по "уже внутренним" событиям.
-  useEffect(() => {
-    const resync = () => { try { coreRef.current?.engine.resync() } catch { /* ignore */ } }
-    const onVisible = () => { if (document.visibilityState === 'visible') resync() }
-    document.addEventListener('visibilitychange', onVisible)
-    const wa = getTelegramWebApp()
-    wa?.onEvent('activated', resync)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      wa?.offEvent('activated', resync)
-    }
-  }, [])
-
-  // При включении симулятора сбрасываем историю реального трека. Иначе первая
-  // тестовая координата может считаться уже находящейся внутри зоны без алерта.
-  useEffect(() => {
-    if (simulationMode && !previousSimulationRef.current) {
-      try { coreRef.current?.engine.resync() } catch { /* ignore */ }
-    }
-    previousSimulationRef.current = simulationMode
-  }, [simulationMode])
-
-  // Синхронизация индекса с событиями (speed_zone — отдельный механизм, как и в старом хуке).
+  // Saved alerts survive a reload; server events remain the source of truth.
   useEffect(() => {
     if (failedRef.current) return
     try {
       if (!coreRef.current) {
-        const R = getProximityRadius()
+        const radius = getProximityRadius()
         const index = new GridIndex<RoadEvent>()
         const engine = new ProximityEngine<RoadEvent>(index, {
-          ...DEFAULT_CFG, radiusM: R, hysteresisM: Math.max(100, R * 0.2),
+          ...DEFAULT_CFG, radiusM: radius, hysteresisM: HYSTERESIS_M, maxAccuracyM: MAX_ACCURACY_M,
         })
         coreRef.current = { index, engine }
       }
-      const { index } = coreRef.current
       const next = new Map<string, RoadEvent>()
-      for (const e of events) {
-        if (e.type === 'speed_zone') continue
-        next.set(e.id, e)
-        if (knownRef.current.get(e.id) !== e) index.upsert(e)
+      for (const event of events) {
+        if (event.type === 'speed_zone') continue
+        next.set(event.id, event)
+        if (knownRef.current.get(event.id) !== event) coreRef.current.index.upsert(event)
       }
-      for (const id of knownRef.current.keys()) if (!next.has(id)) index.remove(id)
+      for (const id of knownRef.current.keys()) if (!next.has(id)) coreRef.current.index.remove(id)
       knownRef.current = next
-      // В режиме симуляции событие может появиться уже рядом с фиксированной
-      // стрелкой. Проверяем текущую тестовую позицию сразу после обновления индекса.
-      const currentPosition = positionRef.current
-      if (simulationMode && currentPosition) {
-        const hits = coreRef.current.engine.update({
-          lat: currentPosition.lat,
-          lng: currentPosition.lng,
-          heading: currentPosition.heading,
-          speed: currentPosition.speed,
-          accuracy: currentPosition.accuracy,
-          ts: Math.max(Date.now(), currentPosition.timestamp + 1),
-        }, { triggerOnFirstFix: true })
-        publishHits(hits)
+
+      // Do not mistake the initial empty/loading array for a confirmed empty snapshot.
+      if (events.length > 0) {
+        pendingRef.current = pendingRef.current.filter((item) => next.has(item.id))
+        for (const id of [...acknowledgedRef.current]) if (!next.has(id)) acknowledgedRef.current.delete(id)
+        persist()
       }
-    } catch (e) {
-      fail('syncEvents', e)
-    }
-  }, [events, fail, simulationMode, publishHits])
+      buildQueue(next, positionRef.current)
+      if (positionRef.current) updateEngine(positionRef.current)
+    } catch (error) { fail('syncEvents', error) }
+  }, [events, buildQueue, fail, persist, updateEngine])
 
-  // Обработка каждого фикса.
+  // First valid fix checks already-nearby events too. GPS loss pauses detection,
+  // but an unconfirmed card is never silently removed.
   useEffect(() => {
-    if (failedRef.current) return
-    if (!position || position.accuracy > DEFAULT_CFG.maxAccuracyM) {
-      if (timerRef.current) clearTimeout(timerRef.current)
-      timerRef.current = null
-      setActive([])
-      return
-    }
-    if (!coreRef.current) return
-    try {
-      const hits = coreRef.current.engine.update({
-        lat: position.lat, lng: position.lng, heading: position.heading,
-        speed: position.speed, accuracy: position.accuracy, ts: position.timestamp,
-      }, { triggerOnFirstFix: simulationMode })
-      publishHits(hits)
-    } catch (e) {
-      fail('update', e)
-    }
-  }, [position, fail, simulationMode, publishHits])
+    if (failedRef.current || !position || position.accuracy > MAX_ACCURACY_M) return
+    try { updateEngine(position) } catch (error) { fail('update', error) }
+  }, [position, fail, updateEngine, simulationMode])
 
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
-
-  // Живая дистанция — от текущей позиции, без повторных срабатываний.
-  const alerts = useMemo<ProximityAlert[]>(() => {
-    if (failed) return []
-    return active
-      .map((a) => ({
-        event: a.event, dir: a.dir, count: a.count,
-        distanceM: position
-          ? haversineMetres(position.lat, position.lng, a.event.lat, a.event.lng)
-          : 0,
-      }))
-      .sort((x, y) => x.distanceM - y.distanceM)
-  }, [active, position, failed])
+  const alerts = useMemo(() => active.map((alert) => ({
+    ...alert,
+    distanceM: position ? haversineMetres(position.lat, position.lng, alert.event.lat, alert.event.lng) : alert.distanceM,
+  })).sort((a, b) => a.distanceM - b.distanceM), [active, position])
 
   return { alerts, dismiss, failed }
 }
