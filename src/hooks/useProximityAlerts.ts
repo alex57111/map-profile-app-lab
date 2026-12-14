@@ -4,7 +4,6 @@ import { haversineMetres } from '../engines/haversine'
 import { EVENT_TYPE_CONFIG, type RoadEvent } from '../types/event'
 import type { GPSPosition } from '../types/geo'
 import type { EventAlert } from './useEventsAhead'
-import { getProximityRadius } from '../lib/settings'
 import { installAudioUnlock, notifyProximity } from '../lib/alertFeedback'
 
 export interface ProximityAlert extends EventAlert { dir: 'ahead' | 'near'; count: number }
@@ -13,7 +12,9 @@ interface StoredAlertState { pending: PendingAlert[]; acknowledged: string[] }
 
 const STORAGE_KEY = 'event_alert_queue_v2'
 const MAX_ACCURACY_M = 50
-const HYSTERESIS_M = 15
+const ALERT_RADIUS_M = 20
+const REARM_RADIUS_M = 35
+const MAX_FIX_AGE_MS = 15_000
 // Acknowledgement is session-scoped: returning to the app re-evaluates an active event.
 const sessionAcknowledged = new Set<string>()
 
@@ -73,13 +74,15 @@ export function useProximityAlerts(
   }, [buildQueue, persist])
 
   const updatePosition = useCallback((current: GPSPosition) => {
+    const fixAgeMs = Date.now() - current.timestamp
     if (current.accuracy > MAX_ACCURACY_M ||
-        !Number.isFinite(current.lat) || !Number.isFinite(current.lng)) return
+        !Number.isFinite(current.lat) || !Number.isFinite(current.lng) ||
+        !Number.isFinite(current.timestamp) || fixAgeMs < -5_000 || fixAgeMs > MAX_FIX_AGE_MS) return
 
     const hits = findNearbyEvents(
       [...knownRef.current.values()],
       current,
-      getProximityRadius(),
+      ALERT_RADIUS_M,
     )
     const pendingIds = new Set(pendingRef.current.map((item) => item.id))
     const newHits: Hit<RoadEvent>[] = []
@@ -91,10 +94,10 @@ export function useProximityAlerts(
       newHits.push(hit)
     }
 
-    // A dismissed event becomes eligible again only after leaving 20m + 15m.
+    // A dismissed event becomes eligible again only after leaving the 35m rearm radius.
     for (const id of [...acknowledgedRef.current]) {
       const event = knownRef.current.get(id)
-      if (!event || haversineMetres(current.lat, current.lng, event.lat, event.lng) > getProximityRadius() + HYSTERESIS_M) {
+      if (!event || haversineMetres(current.lat, current.lng, event.lat, event.lng) > REARM_RADIUS_M) {
         acknowledgedRef.current.delete(id)
       }
     }
@@ -129,10 +132,13 @@ export function useProximityAlerts(
     if (positionRef.current) updatePosition(positionRef.current)
   }, [events, eventsLoaded, buildQueue, persist, updatePosition])
 
-  // Use every accepted real or simulated GPS fix directly. No road-snap debounce,
+  // Use every fresh accepted real or simulated GPS fix directly. The 20m circle is
+  // radial (all directions); heading and approach history never gate the alert.
+  // No road-snap debounce,
   // map display coordinate, heading or direction filter can delay a 20m alert.
   useEffect(() => {
-    if (!position || position.accuracy > MAX_ACCURACY_M) return
+    if (!position || position.accuracy > MAX_ACCURACY_M ||
+        Date.now() - position.timestamp > MAX_FIX_AGE_MS) return
     updatePosition(position)
   }, [position, simulationMode, updatePosition])
 
