@@ -5,6 +5,8 @@ import type { GPSState, GPSPosition, Coords } from '../types/geo'
 import { saveLastFix } from '../lib/lastFix'
 import { advanceSimulatedPosition } from '../engines/gpsSimulation'
 import { predictPosition } from '../engines/locationPredictor'
+import { GPS_ACCURACY_POOR_M } from '../engines/gpsQuality'
+import { recordTestLog } from '../lib/testLog'
 
 const INITIAL_STATE: GPSState = { position: null, status: 'idle', error: null }
 export type SimulationQuality = 'good' | 'poor' | 'none'
@@ -56,12 +58,12 @@ export function useGPS(): GPSState & {
         saveLastFix(pos.lat, pos.lng)
         previousConfirmedPositionRef.current = lastConfirmedPositionRef.current
         lastConfirmedPositionRef.current = pos
-        setState((s) => ({ ...s, position: pos, estimatedPosition: null, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
+        setState((s) => ({ ...s, position: pos, estimatedPosition: null, status: pos.accuracy <= GPS_ACCURACY_POOR_M ? 'active' : 'acquiring', error: pos.accuracy <= GPS_ACCURACY_POOR_M ? null : 'Ищем более точную GPS-позицию', lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
       onHeartbeat: ({ at, accuracy }) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current || at - hbStateAt.current < 3_000) return
         hbStateAt.current = at
-        setState((s) => ({ ...s, lastFixAt: at, lastAccuracy: accuracy }))
+        setState((s) => ({ ...s, status: accuracy <= GPS_ACCURACY_POOR_M ? 'active' : 'acquiring', error: accuracy <= GPS_ACCURACY_POOR_M ? null : 'Ищем более точную GPS-позицию', lastFixAt: at, lastAccuracy: accuracy }))
       },
       onError: (status, msg, code) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
@@ -81,6 +83,17 @@ export function useGPS(): GPSState & {
             extra: { geolocationErrorCode: code },
           })
         }
+      },
+      onSourceError: (sourceError) => {
+        const errorType = sourceError.message === 'GPS accuracy unavailable'
+          ? 'accuracy_unavailable'
+          : sourceError.code === 1 ? 'permission_denied'
+          : sourceError.code === 2 ? 'position_unavailable'
+          : sourceError.code === 3 ? 'timeout'
+          : 'provider_error'
+        recordTestLog({ category: 'gps', action: 'gps_source_error', details: {
+          source: sourceError.source, errorType, errorCode: sourceError.code ?? null, recoverable: sourceError.recoverable,
+        } })
       },
       minDistanceM: 2, minIntervalMs: 1_000,
     })
