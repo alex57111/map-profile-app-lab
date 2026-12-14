@@ -7,7 +7,7 @@ import type { Coords } from "../../types/geo"
 interface Props {
   coords: Coords | null
   userHeading?: number  // GPS heading для направленных событий
-  onCreate: (type: EventType, coords: Coords, options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }) => Promise<void>
+  onCreate: (type: EventType, coords: Coords, options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }) => Promise<boolean>
   onClose: () => void
   creating: boolean
   disabled?: boolean
@@ -27,14 +27,20 @@ function pointAtDistance(lat: number, lng: number, heading: number, distM: numbe
 
 export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating, disabled = false }: Props) {
   const [speedLimit, setSpeedLimit] = useState(60)
+  const [createError, setCreateError] = useState<string | null>(null)
 
   if (!coords) return null
 
   const handleNormal = async (type: EventType) => {
     if (disabled || creating) return
-    await onCreate(type, coords, {
+    setCreateError(null)
+    const created = await onCreate(type, coords, {
       heading: userHeading, // сохраняем направление водителя
     })
+    if (!created) {
+      setCreateError("Не удалось создать событие. Проверьте вход через Telegram и наличие дороги рядом с точкой.")
+      return
+    }
     onClose()
   }
 
@@ -43,12 +49,17 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
     // TODO: UI выбора двух точек — пока фиксированная длина 2км по направлению движения
     const heading = userHeading ?? 0
     const endPoint = pointAtDistance(coords.lat, coords.lng, heading, 2000)
-    await onCreate("speed_zone", coords, {
+    setCreateError(null)
+    const created = await onCreate("speed_zone", coords, {
       endLat: endPoint.lat,
       endLng: endPoint.lng,
       zoneLimitKmh: speedLimit,
       description: `Зона ${speedLimit} км/ч`,
     })
+    if (!created) {
+      setCreateError("Не удалось создать зону. Проверьте вход через Telegram и наличие дороги рядом с точкой.")
+      return
+    }
     onClose()
   }
 
@@ -65,6 +76,11 @@ export function AddEventSheet({ coords, userHeading, onCreate, onClose, creating
         {disabled && (
           <p role="status" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
             Добавление событий доступно при хорошем GPS-сигнале.
+          </p>
+        )}
+        {createError && (
+          <p role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+            {createError}
           </p>
         )}
 
