@@ -1,4 +1,4 @@
-import { getTelegramLocation, hasTelegramLocationManager, type TelegramLocationData } from '../lib/telegram'
+import { getTelegramLocation, hasTelegramLocationManager, type TelegramLocationData } from '../lib/telegram.ts'
 
 export interface LocationFix {
   latitude: number
