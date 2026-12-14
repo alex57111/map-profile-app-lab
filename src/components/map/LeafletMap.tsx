@@ -126,6 +126,7 @@ export function LeafletMap({
   const internalMapRef = useRef<L.Map | null>(null)
   const mapRef = externalMapRef ?? internalMapRef
   const ownMarkerRef = useRef<L.Marker | null>(null)
+  const lastHeadingRef = useRef(0)
   const gpsArrowColor = gpsQuality === "good" ? "#16A34A" : gpsQuality === "poor" ? "#EAB308" : "#DC2626"
   const clusterGroupRef = useRef<MCGroup>(null)
   const eventMarkersRef = useRef<Map<string, L.Marker>>(new Map())
@@ -259,7 +260,15 @@ export function LeafletMap({
       }
       return
     }
-    if (!map || !position) return
+    if (!map) return
+    if (!position) {
+      // Keep the last known marker visible, but turn it red when GPS is lost.
+      if (ownMarkerRef.current) {
+        ownMarkerRef.current.setIcon(arrowSvg(lastHeadingRef.current, gpsArrowColor, OWN_ARROW_SIZE))
+      }
+      return
+    }
+    lastHeadingRef.current = position.heading
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
       ownMarkerRef.current = L.marker(latlng, {
