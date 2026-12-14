@@ -149,7 +149,14 @@ export function useProximityAlerts(
 
   // Обработка каждого фикса.
   useEffect(() => {
-    if (failedRef.current || !position || !coreRef.current) return
+    if (failedRef.current) return
+    if (!position || position.accuracy > DEFAULT_CFG.maxAccuracyM) {
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = null
+      setActive([])
+      return
+    }
+    if (!coreRef.current) return
     try {
       const hits = coreRef.current.engine.update({
         lat: position.lat, lng: position.lng, heading: position.heading,
