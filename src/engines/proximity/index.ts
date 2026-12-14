@@ -154,8 +154,12 @@ export class ProximityEngine<E extends GeoEvent> {
           // подходом извне: дальше сработает проверка пересечения.
           s = { armed: true, prevD: R + H + 1 }
           this.state.set(event.id, s)
-        } else if (options.triggerOnFirstFix && d <= R) {
-          // Проверяем события, которые уже находятся рядом при первом валидном GPS-фиксе.
+        } else if (
+          (options.triggerOnFirstFix && mode === 'first' && d <= R) ||
+          (mode === 'continuing' && !known && d <= R)
+        ) {
+          // Alert both for events near the first valid fix and for newly created
+          // events that appear inside the radius while GPS tracking is already active.
           s = { armed: false, prevD: d }
           this.state.set(event.id, s)
           const dir = this.direction(f, event)
