@@ -72,8 +72,11 @@ export const supabaseEventsAdapter: EventsAdapter = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (db as any).rpc("vote_on_event_result", { p_event_id: eventId, p_vote: vote === "yes" })
     if (error) throw new Error(String(error.message))
-    if (data === "accepted") return true
-    if (data === "rate_limited" || data === "duplicate" || data === "too_many" || data === "not_found") return false
+    // A duplicate means this user already recorded the same vote. Treat it as
+    // completed so a persisted alert can recover after a reload between commit
+    // and local queue acknowledgement.
+    if (data === "accepted" || data === "duplicate") return true
+    if (data === "rate_limited" || data === "too_many" || data === "not_found") return false
     throw new Error("Unexpected vote result from backend")
   },
   async confirmEventRelevant(eventId: string): Promise<boolean> {
