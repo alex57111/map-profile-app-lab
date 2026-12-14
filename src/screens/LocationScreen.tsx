@@ -81,6 +81,20 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     recordTestLog({ category: 'gps', action: 'gps_status_changed', screen: 'map', details: { gpsStatus: gps.status } })
   }, [gps.status])
 
+  useEffect(() => {
+    if (!gps.position?.source) return
+    recordTestLog({
+      category: 'gps',
+      action: 'gps_source_selected',
+      screen: 'map',
+      details: {
+        source: gps.position.source,
+        accuracyM: Math.round(gps.position.accuracy),
+        speedMps: Number(gps.position.speed.toFixed(2)),
+      },
+    })
+  }, [gps.position?.source])
+
   const lastGpsLogRef = useRef<{ lat: number; lng: number; at: number } | null>(null)
   useEffect(() => {
     const position = gps.position
@@ -88,7 +102,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     const previous = lastGpsLogRef.current
     if (!previous) {
       lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
-      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received' } })
+      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source, accuracyM: Math.round(position.accuracy) } })
       return
     }
     const toRad = (value: number) => value * Math.PI / 180
