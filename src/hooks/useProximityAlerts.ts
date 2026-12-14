@@ -5,6 +5,7 @@ import { EVENT_TYPE_CONFIG, type RoadEvent } from '../types/event'
 import type { GPSPosition } from '../types/geo'
 import type { EventAlert } from './useEventsAhead'
 import { installAudioUnlock, notifyProximity } from '../lib/alertFeedback'
+import { recordTestLog } from '../lib/testLog'
 
 export interface ProximityAlert extends EventAlert { dir: 'ahead' | 'near'; count: number }
 interface PendingAlert { id: string; dir: 'ahead' | 'near' }
@@ -45,6 +46,8 @@ export function useProximityAlerts(
   const acknowledgedRef = useRef<Set<string>>(sessionAcknowledged)
   const knownRef = useRef(new Map<string, RoadEvent>())
   const positionRef = useRef(position)
+  const lastDiagnosticAtRef = useRef(0)
+  const lastDiagnosticSignatureRef = useRef('')
   positionRef.current = position
 
   const persist = useCallback(() => persistState({
@@ -75,16 +78,51 @@ export function useProximityAlerts(
 
   const updatePosition = useCallback((current: GPSPosition) => {
     const fixAgeMs = Date.now() - current.timestamp
-    if (current.accuracy > MAX_ACCURACY_M ||
-        !Number.isFinite(current.lat) || !Number.isFinite(current.lng) ||
-        !Number.isFinite(current.timestamp) || fixAgeMs < -5_000 || fixAgeMs > MAX_FIX_AGE_MS) return
-
+    const invalidReason = current.accuracy > MAX_ACCURACY_M ? 'accuracy_over_50m'
+      : !Number.isFinite(current.lat) || !Number.isFinite(current.lng) ? 'invalid_coordinates'
+      : !Number.isFinite(current.timestamp) ? 'invalid_timestamp'
+      : fixAgeMs < -5_000 ? 'future_timestamp'
+      : fixAgeMs > MAX_FIX_AGE_MS ? 'stale_fix' : null
+    if (invalidReason) {
+      if (Date.now() - lastDiagnosticAtRef.current >= 1_000) {
+        lastDiagnosticAtRef.current = Date.now()
+        recordTestLog({ category: 'gps', action: 'gps_proximity_rejected', details: {
+          source: current.source || 'unknown', accuracyM: current.accuracy, fixAgeMs,
+          eventCount: knownRef.current.size, reason: invalidReason, simulated: simulationMode,
+        } })
+      }
+      return
+    }
+    const nearest = [...knownRef.current.values()].map((event) => {
+      const northM = (event.lat - current.lat) * 111_320
+      const eastM = (event.lng - current.lng) * 111_320 * Math.cos(current.lat * Math.PI / 180)
+      return { event, distanceM: haversineMetres(current.lat, current.lng, event.lat, event.lng), northM, eastM }
+    }).sort((a, b) => a.distanceM - b.distanceM).slice(0, 3)
     const hits = findNearbyEvents(
       [...knownRef.current.values()],
       current,
       ALERT_RADIUS_M,
     )
     const pendingIds = new Set(pendingRef.current.map((item) => item.id))
+    const now = Date.now()
+    const signature = nearest.map((item) => `${item.event.id}:${Math.floor(item.distanceM / 5)}`).join('|')
+    if (now - lastDiagnosticAtRef.current >= 1_000 || signature !== lastDiagnosticSignatureRef.current) {
+      lastDiagnosticAtRef.current = now; lastDiagnosticSignatureRef.current = signature
+      const details: Record<string, string | number | boolean | null> = {
+        source: current.source || 'unknown', accuracyM: current.accuracy, fixAgeMs,
+        eventCount: knownRef.current.size, candidateCount: hits.length, queueCount: pendingRef.current.length,
+        alertRadiusM: ALERT_RADIUS_M, decision: hits.length ? 'within_20m' : 'outside_20m', simulated: simulationMode,
+      }
+      nearest.forEach((item, index) => {
+        const n = index + 1
+        details[`nearest${n}Id`] = item.event.id
+        details[`nearest${n}Type`] = item.event.type
+        details[`nearest${n}DistanceM`] = Math.round(item.distanceM * 10) / 10
+        details[`nearest${n}NorthM`] = Math.round(item.northM * 10) / 10
+        details[`nearest${n}EastM`] = Math.round(item.eastM * 10) / 10
+      })
+      recordTestLog({ category: 'gps', action: 'gps_proximity_eval', details })
+    }
     const newHits: Hit<RoadEvent>[] = []
 
     for (const hit of hits) {
@@ -104,12 +142,21 @@ export function useProximityAlerts(
 
     if (newHits.length > 0) {
       persist()
+      recordTestLog({ category: 'gps', action: 'gps_alert_queued', details: {
+        displayedEventId: newHits[0]!.event.id, candidateCount: newHits.length,
+        queueCount: pendingRef.current.length, nearest1DistanceM: Math.round(newHits[0]!.distanceM * 10) / 10,
+        source: current.source || 'unknown',
+      } })
       const nearest = newHits[0]!
       notifyProximity(`Рядом ${EVENT_TYPE_CONFIG[nearest.event.type].label}, ${Math.round(nearest.distanceM)} метров`)
     }
     persist()
     buildQueue(knownRef.current, current)
-  }, [buildQueue, persist])
+    recordTestLog({ category: 'gps', action: 'gps_alert_queue_state', details: {
+      queueCount: pendingRef.current.length, displayedEventId: pendingRef.current[0]?.id || null,
+      eventCount: knownRef.current.size, source: current.source || 'unknown',
+    } })
+  }, [buildQueue, persist, simulationMode])
 
   useEffect(() => installAudioUnlock(), [])
 

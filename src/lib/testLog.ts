@@ -24,6 +24,7 @@ let flushInProgress = false
 let flushTimer: ReturnType<typeof setTimeout> | undefined
 
 const SAFE_DETAIL_KEYS = new Set([
+  'accuracyM', 'fixAgeMs', 'eventCount', 'candidateCount', 'queueCount', 'alertRadiusM', 'nearest1Id', 'nearest1Type', 'nearest1DistanceM', 'nearest1NorthM', 'nearest1EastM', 'nearest2Id', 'nearest2Type', 'nearest2DistanceM', 'nearest2NorthM', 'nearest2EastM', 'nearest3Id', 'nearest3Type', 'nearest3DistanceM', 'nearest3NorthM', 'nearest3EastM', 'decision', 'reason', 'simulated', 'displayedEventId',
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
   'durationMs', 'distanceBand', 'target', 'count', 'status', 'source',
   'errorType',
