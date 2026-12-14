@@ -38,6 +38,30 @@ assert.equal(
 )
 
 
+// A road event may be created after the GPS engine has already processed its first fix.
+const lateIndex = new GridIndex<typeof event>()
+const lateEngine = new ProximityEngine(lateIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
+assert.equal(lateEngine.update(nearFix, { triggerOnFirstFix: true }).length, 0)
+lateIndex.upsert({ ...event, id: 'event-created-nearby' })
+assert.equal(
+  lateEngine.update({ ...nearFix, ts: 2_000 }).length,
+  1,
+  'a newly created event already within 20m/active radius triggers immediately',
+)
+
+// After a successful vote dismisses an alert, leaving the 35m rearm zone and
+// approaching the same still-active event again must trigger a new alert.
+const rearmIndex = new GridIndex<typeof event>()
+rearmIndex.upsert(event)
+const rearmEngine = new ProximityEngine(rearmIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
+assert.equal(rearmEngine.update(nearFix, { triggerOnFirstFix: true }).length, 1)
+assert.equal(rearmEngine.update({ ...nearFix, lng: 0.0015, ts: 2_000 }).length, 0)
+assert.equal(
+  rearmEngine.update({ ...nearFix, ts: 3_000 }).length,
+  1,
+  'the same active event alerts again after leaving and re-entering the radius',
+)
+
 const oppositeHeadingIndex = new GridIndex<typeof event & { heading: number }>()
 oppositeHeadingIndex.upsert({ ...event, heading: 180 })
 const oppositeHeadingEngine = new ProximityEngine(oppositeHeadingIndex, { ...DEFAULT_CFG, radiusM: 100, hysteresisM: 20 })
@@ -47,4 +71,4 @@ assert.equal(
   'event heading mismatch must not suppress a proximity alert',
 )
 
-console.log('proximity: 4 checks passed')
+console.log('proximity: 6 scenarios passed')
