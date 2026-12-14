@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { initSentry, Sentry } from './lib/sentry'
 import { initTelegramWebApp } from './lib/telegram'
-import { initTestLogCapture, recordTestLog } from './lib/testLog'
+import { initTestLogCapture, isTestLogTransportConfigured, recordTestLog } from './lib/testLog'
 
 // Инициализация Sentry — до рендера App, п.3.2 BLOKNOTERROR.md ТЗ
 initSentry()
@@ -13,13 +13,17 @@ initSentry()
 // не затрагивает.
 initTelegramWebApp()
 
-// Диагностический сбор действий включён только в staging; production не затрагивается.
-if (import.meta.env.VITE_STAGING === 'true' || Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT)) {
+// Диагностика включается только в staging или на уникальном Pages preview-домене Lab.
+// Для preview endpoint берётся same-origin /api/test-logs, без build-time secret/config.
+const isLabPreview = typeof window !== 'undefined'
+  && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')
+const isTestLoggingEnabled = import.meta.env.VITE_STAGING === 'true' || isLabPreview || isTestLogTransportConfigured()
+if (isTestLoggingEnabled) {
   initTestLogCapture()
   recordTestLog({
     category: 'app',
     action: 'test_log_transport_initialized',
-    details: { status: import.meta.env.VITE_TEST_LOG_ENDPOINT ? 'configured' : 'missing' },
+    details: { status: isTestLogTransportConfigured() ? 'configured' : 'missing' },
   })
   recordTestLog({
     category: 'app',
