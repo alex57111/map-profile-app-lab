@@ -256,10 +256,6 @@ export class GPSEngine {
     if (accuracy > COARSE_ACC_M) return
 
     const now = Date.now()
-    // Отмечаем живость Telegram-источника независимо от того, выбран ли он
-    // арбитражем для отображения. Иначе хороший browser fix скрывал бы факт,
-    // что Telegram bridge тоже продолжает отвечать.
-    if (source === 'telegram') this.lastTgFixAt = now
     this.sourceCandidates.set(source, {
       source,
       fix: { latitude, longitude, accuracy, heading, speed },
@@ -312,9 +308,6 @@ export class GPSEngine {
     this.staleReported = false
     this.opts.onHeartbeat({ at: selected.receivedAt, accuracy: selectedAccuracy })
     if (selectedAccuracy <= GOOD_ACC_M) this.lastGoodAt = selected.receivedAt
-    if (selected.source === 'telegram' && selectedAccuracy <= GOOD_ACC_M) {
-      this.lastTgFixAt = selected.receivedAt
-    }
 
     if (!this.kalman) this.kalman = { lat: selectedLatitude, lng: selectedLongitude, variance: selectedAccuracy * selectedAccuracy }
     this.kalman = kalmanUpdate(this.kalman, selectedLatitude, selectedLongitude, selectedAccuracy)
