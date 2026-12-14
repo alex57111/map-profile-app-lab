@@ -135,6 +135,7 @@ export function useGPS(): GPSState & {
     if (!simulatedRef.current) return
     simulatedRef.current = false
     simulatedPositionRef.current = null
+    lastConfirmedPositionRef.current = null
     simulationSpeedRef.current = 0
     const shouldResumeRealGps = resumeRealGpsRef.current
     resumeRealGpsRef.current = false
