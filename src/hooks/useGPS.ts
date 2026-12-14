@@ -39,6 +39,7 @@ export function useGPS(): GPSState & {
   const simulationHeadingRef = useRef(0)
   const hbStateAt = useRef(0)
   const lastConfirmedPositionRef = useRef<GPSPosition | null>(null)
+  const previousConfirmedPositionRef = useRef<GPSPosition | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -53,6 +54,7 @@ export function useGPS(): GPSState & {
       onPosition: (pos: GPSPosition) => {
         if (!mountedRef.current || simulatedRef.current || generation !== engineGenerationRef.current) return
         saveLastFix(pos.lat, pos.lng)
+        previousConfirmedPositionRef.current = lastConfirmedPositionRef.current
         lastConfirmedPositionRef.current = pos
         setState((s) => ({ ...s, position: pos, estimatedPosition: null, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
@@ -67,7 +69,7 @@ export function useGPS(): GPSState & {
           ...s,
           position: status === 'active' ? s.position : null,
           estimatedPosition: status === 'lost' && lastConfirmedPositionRef.current
-            ? predictPosition(lastConfirmedPositionRef.current, Date.now())
+            ? predictPosition(lastConfirmedPositionRef.current, Date.now(), previousConfirmedPositionRef.current)
             : null,
           status,
           error: msg,
@@ -96,6 +98,7 @@ export function useGPS(): GPSState & {
     setSimulationSpeedKmh(0)
     simulationSpeedRef.current = 0
     lastConfirmedPositionRef.current = null
+    previousConfirmedPositionRef.current = null
     setState(INITIAL_STATE)
   }, [])
 
@@ -136,6 +139,7 @@ export function useGPS(): GPSState & {
     simulatedRef.current = false
     simulatedPositionRef.current = null
     lastConfirmedPositionRef.current = null
+    previousConfirmedPositionRef.current = null
     simulationSpeedRef.current = 0
     const shouldResumeRealGps = resumeRealGpsRef.current
     resumeRealGpsRef.current = false
@@ -220,7 +224,7 @@ export function useGPS(): GPSState & {
   useEffect(() => {
     if (state.status !== 'lost' || !lastConfirmedPositionRef.current || simulated) return
     const updateEstimate = () => {
-      const estimate = predictPosition(lastConfirmedPositionRef.current!, Date.now())
+      const estimate = predictPosition(lastConfirmedPositionRef.current!, Date.now(), previousConfirmedPositionRef.current)
       setState((current) => ({ ...current, position: null, estimatedPosition: estimate }))
     }
     updateEstimate()
