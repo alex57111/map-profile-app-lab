@@ -14,7 +14,7 @@ interface StoredAlertState { pending: PendingAlert[]; acknowledged: string[] }
 
 const STORAGE_KEY = 'event_alert_queue_v2'
 const MAX_ACCURACY_M = 50
-const HYSTERESIS_M = 100
+const HYSTERESIS_M = 15
 
 function readStoredState(): StoredAlertState {
   try {
@@ -34,7 +34,7 @@ function persistState(state: StoredAlertState): void {
 }
 
 export function useProximityAlerts(
-  position: GPSPosition | null, events: RoadEvent[], simulationMode = false,
+  position: GPSPosition | null, events: RoadEvent[], simulationMode = false, eventsLoaded = false,
 ): { alerts: ProximityAlert[]; dismiss: (eventId?: string) => void; failed: boolean } {
   const initial = useRef<StoredAlertState | null>(null)
   if (initial.current === null) initial.current = readStoredState()
@@ -144,8 +144,9 @@ export function useProximityAlerts(
       for (const id of knownRef.current.keys()) if (!next.has(id)) coreRef.current.index.remove(id)
       knownRef.current = next
 
-      // Do not mistake the initial empty/loading array for a confirmed empty snapshot.
-      if (events.length > 0) {
+      // Only a completed server snapshot/realtime subscription can prove that
+      // an event was deleted or expired. Empty initial state is still "loading".
+      if (eventsLoaded) {
         pendingRef.current = pendingRef.current.filter((item) => next.has(item.id))
         for (const id of [...acknowledgedRef.current]) if (!next.has(id)) acknowledgedRef.current.delete(id)
         persist()
@@ -153,7 +154,7 @@ export function useProximityAlerts(
       buildQueue(next, positionRef.current)
       if (positionRef.current) updateEngine(positionRef.current)
     } catch (error) { fail('syncEvents', error) }
-  }, [events, buildQueue, fail, persist, updateEngine])
+  }, [events, eventsLoaded, buildQueue, fail, persist, updateEngine])
 
   // First valid fix checks already-nearby events too. GPS loss pauses detection,
   // but an unconfirmed card is never silently removed.
