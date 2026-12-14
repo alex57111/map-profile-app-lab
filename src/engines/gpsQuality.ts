@@ -7,8 +7,12 @@ export type GpsQuality = 'good' | 'poor' | 'none'
 const FRESH_MS = 12_000      // фикс свежее — связь уверенная
 const STALE_MS = 30_000      // старше — связи нет
 const SEARCH_MS = 15_000     // первый фикс ищем не дольше — потом «нет связи»
-const GOOD_ACC_M = 50
-const POOR_ACC_M = 150
+export const GPS_ACCURACY_GOOD_M = 50
+export const GPS_ACCURACY_POOR_M = 150
+
+export function isValidGpsAccuracy(value: number): boolean {
+  return Number.isFinite(value) && value > 0
+}
 
 const rank: Record<GpsQuality, number> = { good: 0, poor: 1, none: 2 }
 const worst = (a: GpsQuality, b: GpsQuality): GpsQuality => (rank[a] >= rank[b] ? a : b)
@@ -24,8 +28,11 @@ export function gpsQuality(gps: GPSState, now: number): GpsQuality {
   const age = now - at
   let q: GpsQuality = age <= FRESH_MS ? 'good' : age <= STALE_MS ? 'poor' : 'none'
   const acc = gps.lastAccuracy
-  if (acc !== undefined) {
-    q = worst(q, acc <= GOOD_ACC_M ? 'good' : acc <= POOR_ACC_M ? 'poor' : 'none')
+  if (acc === undefined || !isValidGpsAccuracy(acc)) {
+    // Unknown accuracy is never promoted to a confident fix.
+    q = worst(q, 'poor')
+  } else {
+    q = worst(q, acc <= GPS_ACCURACY_GOOD_M ? 'good' : acc <= GPS_ACCURACY_POOR_M ? 'poor' : 'none')
   }
   return q
 }
