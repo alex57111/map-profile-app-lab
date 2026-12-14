@@ -22,6 +22,7 @@ import { fetchIpLocation } from "../lib/ipLocation"
 import { useIdleTimer } from "../hooks/useIdleTimer"
 import { COLORS, TAB_HEIGHT } from "../components/ui/tokens"
 import { useGPS } from "../hooks/useGPS"
+import { isNativeLocationRuntime, requestNativeLocationPermission } from "../engines/nativeLocationSource"
 import { useMapEvents } from "../hooks/useMapEvents"
 import { usePresence } from "../hooks/usePresence"
 import { useNearbyEventCounts } from "../hooks/useNearbyEventCounts"
@@ -114,7 +115,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // Вне Telegram (веб на Cloudflare Pages, Capacitor Android) поведение не
   // меняется: геолокация запускается автоматически, как было раньше.
   const [gateState, setGateState] = useState<'pending' | 'granted' | 'denied'>(
-    () => sessionLocationGate ?? (isInsideTelegram() ? 'pending' : 'granted')
+    () => sessionLocationGate ?? (isInsideTelegram() || isNativeLocationRuntime() ? 'pending' : 'granted')
   )
 
   // Запрос "Добавить на главный экран?" (заход 34) — после гейта геолокации,
@@ -145,17 +146,22 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gateState, trackLocation])
 
-  const handleAllowLocation = useCallback(() => {
-    // Нативный Telegram permission должен запрашиваться непосредственно из tap-handler.
-    // Это отдельное разрешение бота, не системный GPS-тумблер телефона.
+  const handleAllowLocation = useCallback(async () => {
+    // Native Android permission запрашивается только из явного tap пользователя.
+    if (isNativeLocationRuntime() && !(await requestNativeLocationPermission())) {
+      setGateState('denied')
+      return
+    }
+    // Telegram permission — отдельное разрешение бота; браузерный запрос запускаем
+    // в том же пользовательском жесте, чтобы WebView показал системный prompt.
     const access = getTelegramLocationAccess()
     if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
-    // Запускаем GPS в том же пользовательском жесте — важно для WebView permission prompts.
     gps.start()
     sessionLocationGate = 'granted'
     setGateState('granted')
   }, [gps.start])
-  const handleGpsRetry = useCallback(() => {
+  const handleGpsRetry = useCallback(async () => {
+    if (isNativeLocationRuntime() && !(await requestNativeLocationPermission())) return
     const access = getTelegramLocationAccess()
     if (isInsideTelegram() && (!access || !access.granted)) openTelegramLocationSettings()
     gps.stop()
@@ -164,11 +170,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
 
   const handleDenyLocation = useCallback(() => {
     setGateState('denied')
+    if (!isInsideTelegram()) return
     try {
       getTelegramWebApp()?.close()
     } catch {
-      // нет-op — если закрыть не удалось, пользователь остаётся на
-      // блокирующем экране "денай" ниже, карту всё равно не увидит
+      // Если закрыть Mini App не удалось, остаёмся на блокирующем экране.
     }
   }, [])
 
