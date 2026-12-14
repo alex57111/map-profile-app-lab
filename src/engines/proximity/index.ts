@@ -107,7 +107,7 @@ export class ProximityEngine<E extends GeoEvent> {
     this.cfg = cfg
   }
 
-  /** После паузы/возврата в приложение: следующий фикс — "первое появление", без алертов. */
+  /** Сбрасывает историю движения; следующий реальный фикс заново оценивает близкие события. */
   resync() { this.state.clear(); this.last = null; this.rejects = 0 }
 
   /** 'reject' — фикс отброшен; 'first' — нет непрерывной истории; 'continuing' — продолжение трека. */
@@ -155,14 +155,13 @@ export class ProximityEngine<E extends GeoEvent> {
           s = { armed: true, prevD: R + H + 1 }
           this.state.set(event.id, s)
         } else if (options.triggerOnFirstFix && d <= R) {
-          // GPS Simulator должен проверять и уже находящиеся рядом события:
-          // это тестовая позиция, а не восстановление реального GPS-трека.
+          // Проверяем события, которые уже находятся рядом при первом валидном GPS-фиксе.
           s = { armed: false, prevD: d }
           this.state.set(event.id, s)
           const dir = this.direction(f, event)
           if (dir) hits.push({ event, distanceM: d, dir })
         } else {
-          // В обычном режиме старт внутри R или новое событие рядом — молча.
+          // Событие вне радиуса ожидает пересечения порога.
           this.state.set(event.id, { armed: d > R, prevD: d })
           continue
         }
