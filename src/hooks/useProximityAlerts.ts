@@ -15,6 +15,8 @@ interface StoredAlertState { pending: PendingAlert[]; acknowledged: string[] }
 const STORAGE_KEY = 'event_alert_queue_v2'
 const MAX_ACCURACY_M = 50
 const HYSTERESIS_M = 15
+// Acknowledgement is session-scoped: returning to the app re-evaluates an active event.
+const sessionAcknowledged = new Set<string>()
 
 function readStoredState(): StoredAlertState {
   try {
@@ -24,13 +26,13 @@ function readStoredState(): StoredAlertState {
     return {
       pending: Array.isArray(value.pending) ? value.pending.filter((item): item is PendingAlert =>
         !!item && typeof item.id === 'string' && (item.dir === 'ahead' || item.dir === 'near')) : [],
-      acknowledged: Array.isArray(value.acknowledged) ? value.acknowledged.filter((id): id is string => typeof id === 'string') : [],
+      acknowledged: [], // old persisted acknowledgements are intentionally ignored on app restart
     }
   } catch { return { pending: [], acknowledged: [] } }
 }
 
 function persistState(state: StoredAlertState): void {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch { /* private mode / storage quota */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ pending: state.pending, acknowledged: [] })) } catch { /* private mode / storage quota */ }
 }
 
 export function useProximityAlerts(
@@ -44,7 +46,7 @@ export function useProximityAlerts(
   const coreRef = useRef<{ index: GridIndex<RoadEvent>; engine: ProximityEngine<RoadEvent> } | null>(null)
   const knownRef = useRef(new Map<string, RoadEvent>())
   const pendingRef = useRef<PendingAlert[]>(initial.current.pending)
-  const acknowledgedRef = useRef<Set<string>>(new Set(initial.current.acknowledged))
+  const acknowledgedRef = useRef<Set<string>>(sessionAcknowledged)
   const positionRef = useRef(position)
   const lastEngineTimestampRef = useRef(0)
   positionRef.current = position
