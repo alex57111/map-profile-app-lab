@@ -194,7 +194,10 @@ export class GPSEngine {
       void this.sourceManager?.probeBrowser()
     }
 
-    const nativeLastFix = this.sourceLastFixAt.get('capacitor-native') ?? 0
+    const nativeLastFix = Math.max(
+      this.sourceLastFixAt.get('capacitor-native') ?? 0,
+      this.sourceLastFixAt.get('capacitor-native-coarse') ?? 0,
+    )
     if (nativeLastFix === 0 || now - nativeLastFix > PROBE_AFTER_MS) {
       if (now - this.lastNativeProbeAt >= PROBE_AFTER_MS) {
         this.lastNativeProbeAt = now
@@ -272,7 +275,9 @@ export class GPSEngine {
     // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
 
-    const sourceId = source === 'browser-high' || source === 'browser-coarse' ? 'browser' : source
+    const sourceId = source === 'browser-high' || source === 'browser-coarse'
+      ? 'browser'
+      : source === 'capacitor-native-coarse' ? 'capacitor-native' : source
     this.sourceLastFixAt.set(source, timestamp)
     this.sourceErrors.delete(sourceId)
     this.sourceCandidates.set(source, {
