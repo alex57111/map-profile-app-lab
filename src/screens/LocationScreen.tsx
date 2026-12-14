@@ -211,8 +211,11 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // useEventsAhead остаётся подключённым, но получает пустой список событий,
   // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
   // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  const proximity = useProximityAlerts(gps.position, combinedEvents, gps.simulated)
-  const legacy = useEventsAhead(gps.position, proximity.failed ? combinedEvents : NO_EVENTS)
+  // Prefer the road-matched coordinate for close-range alerts so event and
+  // vehicle positions use the same road geometry. Never use dead-reckoned estimates.
+  const proximityPosition = gps.position ? mapDisplayPosition : null
+  const proximity = useProximityAlerts(proximityPosition, combinedEvents, gps.simulated, eventsLoaded)
+  const legacy = useEventsAhead(proximityPosition, proximity.failed ? combinedEvents : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
   const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
   const speedLimit = useSpeedLimit(gps.position)
