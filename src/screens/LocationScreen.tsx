@@ -97,7 +97,15 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         speedMps: Number(position.speed.toFixed(2)),
       },
     })
-  }, [gps.position?.source])
+  }, [gps.position?.source, gps.position?.accuracy, gps.position?.timestampOrigin])
+
+  useEffect(() => {
+    recordTestLog({ category: 'gps', action: 'gps_quality_changed', screen: 'map', details: {
+      gpsQuality: currentGpsQuality,
+      gpsStatus: gps.status,
+      accuracyM: Math.round(gps.lastAccuracy ?? gps.position?.accuracy ?? 0),
+    } })
+  }, [currentGpsQuality, gps.status, gps.lastAccuracy])
 
   const lastGpsLogRef = useRef<{ lat: number; lng: number; at: number } | null>(null)
   useEffect(() => {

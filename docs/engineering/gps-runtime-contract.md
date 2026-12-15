@@ -22,6 +22,14 @@ A receipt timestamp is not represented as a provider measurement timestamp. Simu
 - Returning to the foreground restarts Telegram, Browser and Capacitor sources so that each provider can reacquire independently.
 - Source restarts must remain idempotent and must not create duplicate active watchers.
 
+## Accuracy contract
+
+- Confident GPS: horizontal accuracy at or below 50 m.
+- Poor but displayable GPS: above 50 m and at or below 150 m.
+- Above 150 m: continue acquiring a better position; do not present the source as an active confident fix.
+- Missing, zero, non-finite or otherwise invalid accuracy is never replaced with an invented default. Such a fix is not accepted as a physical GPS position.
+- The same 50 m confidence threshold is used by the engine and the quality indicator. Manual event creation still requires a fresh `good` quality fix.
+
 ## Consumers and safety boundary
 
 - Only a fresh, accepted physical GPS fix is eligible for location-dependent server operations.

@@ -31,7 +31,7 @@ function fromTelegram(data: TelegramLocationData): Omit<LocationFix, 'source'> {
   return {
     latitude: data.latitude,
     longitude: data.longitude,
-    accuracy: data.horizontal_accuracy ?? 30,
+    accuracy: data.horizontal_accuracy ?? Number.POSITIVE_INFINITY,
     heading: data.course,
     speed: data.speed,
     // Telegram LocationData has no measurement timestamp: this is receipt time only.

@@ -4,6 +4,7 @@ import { BrowserLocationSource, LocationSourceManager, TelegramLocationSource, t
 import { CapacitorLocationSource, isNativeLocationRuntime } from './nativeLocationSource'
 import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 import { deriveGpsMotion } from './gpsMotion'
+import { GPS_ACCURACY_GOOD_M, isValidGpsAccuracy } from './gpsQuality'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -19,6 +20,7 @@ interface GPSEngineOptions {
   // позиция отфильтрована как неподвижная/неточная). Нужен для индикатора
   // качества связи: по нему видно, что GPS жив, хотя position не менялась.
   onHeartbeat?: (hb: { at: number; accuracy: number }) => void
+  onSourceError?: (error: LocationSourceError) => void
 }
 
 interface KalmanState { lat: number; lng: number; variance: number }
@@ -63,7 +65,7 @@ class HeadingSmootherImpl {
 }
 
 // Заход 46: защиты от «GPS не работает».
-const GOOD_ACC_M = 100             // выше — фикс считается неточным
+const GOOD_ACC_M = GPS_ACCURACY_GOOD_M // единственный порог уверенной точности
 const COARSE_ACC_M = 5_000         // ещё выше — вообще не показываем
 const GOOD_WINDOW_MS = 15_000      // неточные фиксы режем, только если недавно был точный
 const GAP_RESET_MS = 30_000        // после такой паузы фильтры и калман сбрасываются
@@ -79,6 +81,7 @@ export class GPSEngine {
   private sourceManager: LocationSourceManager | null = null
   private sourceLastFixAt = new Map<string, number>()
   private sourceErrors = new Map<string, LocationSourceError>()
+  private sourceErrorLoggedAt = new Map<string, number>()
   private sourceRestartAt = new Map<string, number>()
   private lastBrowserProbeAt = 0
   private lastNativeProbeAt = 0
@@ -101,7 +104,7 @@ export class GPSEngine {
   private readonly opts: Required<GPSEngineOptions>
 
   constructor(opts: GPSEngineOptions) {
-    this.opts = { maxAge: 3_000, timeout: 10_000, minDistanceM: 2, minIntervalMs: 1_000, onHeartbeat: () => {}, ...opts }
+    this.opts = { maxAge: 3_000, timeout: 10_000, minDistanceM: 2, minIntervalMs: 1_000, onHeartbeat: () => {}, onSourceError: () => {}, ...opts }
   }
 
   start(): void {
@@ -219,8 +222,15 @@ export class GPSEngine {
 
   private handleSourceError(error: LocationSourceError): void {
     if (this.stopped) return
+    const now = Date.now()
+    const previous = this.sourceErrors.get(error.source)
     this.sourceErrors.set(error.source, error)
-    if (hasFreshGpsFix(this.lastRawAt, Date.now(), STALE_AFTER_MS)) return
+    const lastLoggedAt = this.sourceErrorLoggedAt.get(error.source) ?? 0
+    if (!previous || previous.message !== error.message || now - lastLoggedAt >= 15_000) {
+      this.sourceErrorLoggedAt.set(error.source, now)
+      this.opts.onSourceError(error)
+    }
+    if (hasFreshGpsFix(this.lastRawAt, now, STALE_AFTER_MS)) return
 
     const sourceIds = this.sourceManager?.sourceIds ?? []
     const allUnavailable = sourceIds.length > 0 && sourceIds.every((id) => {
@@ -246,6 +256,7 @@ export class GPSEngine {
     }
     this.sourceLastFixAt.clear()
     this.sourceErrors.clear()
+    this.sourceErrorLoggedAt.clear()
     this.sourceRestartAt.clear()
     this.kalman = null
     this.headingSmoother.reset()
@@ -261,7 +272,14 @@ export class GPSEngine {
     // Мусорные координаты (NaN/вне диапазона) — отбрасываем до всего остального.
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return
     if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return
-    const accuracy = Number.isFinite(fix.accuracy) && fix.accuracy > 0 ? fix.accuracy : 30
+    const sourceId = source === 'browser-high' || source === 'browser-coarse'
+      ? 'browser'
+      : source === 'capacitor-native-coarse' ? 'capacitor-native' : source
+    if (!isValidGpsAccuracy(fix.accuracy)) {
+      this.handleSourceError({ source: sourceId, message: 'GPS accuracy unavailable', recoverable: true })
+      return
+    }
+    const accuracy = fix.accuracy
 
     // Timestamp источника обязателен для отсечения устаревших cached fixes.
     const now = Date.now()
@@ -271,9 +289,6 @@ export class GPSEngine {
     // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
 
-    const sourceId = source === 'browser-high' || source === 'browser-coarse'
-      ? 'browser'
-      : source === 'capacitor-native-coarse' ? 'capacitor-native' : source
     this.sourceLastFixAt.set(source, timestamp)
     this.sourceErrors.delete(sourceId)
     this.sourceCandidates.set(source, {

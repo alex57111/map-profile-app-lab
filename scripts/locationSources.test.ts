@@ -74,13 +74,13 @@ async function testBrowserWatchersStartBeforePermissionsResolve(): Promise<void>
 
 async function testTelegramTimestampIsReceiptTime(): Promise<void> {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-  const data = {
+  let data = {
     latitude: 51.501,
     longitude: -0.141,
     altitude: null,
     course: 180,
     speed: 4,
-    horizontal_accuracy: 9,
+    horizontal_accuracy: 9 as number | null,
     vertical_accuracy: null,
     course_accuracy: null,
     speed_accuracy: null,
@@ -108,6 +108,15 @@ async function testTelegramTimestampIsReceiptTime(): Promise<void> {
     assert.equal(fix.timestampOrigin, 'received', 'Telegram LocationData does not expose measurement time')
     assert.equal(fix.source, 'telegram')
     assert.ok(fix.timestamp >= before && fix.timestamp <= Date.now())
+
+    data = { ...data, horizontal_accuracy: null }
+    const unknownAccuracySource = new TelegramLocationSource()
+    const unknownAccuracyFix = await new Promise<{ accuracy: number }>((resolve, reject) => {
+      void unknownAccuracySource.start(resolve, (error) => reject(new Error(error.message)))
+    })
+    assert.equal(unknownAccuracyFix.accuracy, Number.POSITIVE_INFINITY,
+      'missing Telegram horizontal_accuracy must not be replaced with an invented 30m fix')
+    unknownAccuracySource.stop()
   } finally {
     source.stop()
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)

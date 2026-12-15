@@ -1,7 +1,7 @@
 // Запуск: node --experimental-strip-types scripts/gpsQuality.test.ts
 // Качество связи GPS для плашки: good (зелёный) / poor (жёлтый) / none (красный).
 import assert from 'node:assert/strict'
-import { canCreateManualEvent, gpsQuality } from '../src/engines/gpsQuality.ts'
+import { canCreateManualEvent, gpsQuality, isValidGpsAccuracy } from '../src/engines/gpsQuality.ts'
 import type { GPSState } from '../src/types/geo.ts'
 
 const tests: Array<[string, () => void]> = []
@@ -24,13 +24,13 @@ t('поиск без startedAt — poor (отсчёт с текущего мом
   assert.equal(gpsQuality(st({ status: 'acquiring' }), NOW), 'poor')
 })
 t('свежий фикс (≤12 с) — good', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 5_000 }), NOW), 'good')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_000 }), NOW), 'good')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 5_000, lastAccuracy: 10 }), NOW), 'good')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_000, lastAccuracy: 10 }), NOW), 'good')
 })
 t('фикс 12–30 с — poor, старше 30 с — none', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_001 }), NOW), 'poor')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_000 }), NOW), 'poor')
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_001 }), NOW), 'none')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 12_001, lastAccuracy: 10 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_000, lastAccuracy: 10 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 30_001, lastAccuracy: 10 }), NOW), 'none')
 })
 t('точность: ≤50 м good, ≤150 м poor, хуже — none (свежий фикс)', () => {
   const f = (acc: number) => gpsQuality(st({ lastFixAt: NOW - 1_000, lastAccuracy: acc }), NOW)
@@ -45,8 +45,16 @@ t('итог — худшее из давности и точности', () => {
   assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000, lastAccuracy: 500 }), NOW), 'none')
   assert.equal(gpsQuality(st({ lastFixAt: NOW - 40_000, lastAccuracy: 10 }), NOW), 'none')
 })
-t('точность неизвестна — оценка только по давности', () => {
-  assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000 }), NOW), 'good')
+t('точность неизвестна — не считается уверенной', () => {
+  assert.equal(gpsQuality(st({ lastFixAt: NOW - 1_000 }), NOW), 'poor')
+  assert.equal(gpsQuality(st({ status: 'acquiring', lastFixAt: NOW - 1_000, lastAccuracy: 222 }), NOW), 'none')
+})
+t('валидность точности: null/NaN/Infinity/ноль не принимаются', () => {
+  assert.equal(isValidGpsAccuracy(5), true)
+  assert.equal(isValidGpsAccuracy(50), true)
+  assert.equal(isValidGpsAccuracy(0), false)
+  assert.equal(isValidGpsAccuracy(Number.NaN), false)
+  assert.equal(isValidGpsAccuracy(Number.POSITIVE_INFINITY), false)
 })
 t('ручное событие разрешено только при свежем хорошем GPS и наличии позиции', () => {
   const position = { lat: 52, lng: 36, heading: 0, speed: 0, accuracy: 10, timestamp: NOW }
