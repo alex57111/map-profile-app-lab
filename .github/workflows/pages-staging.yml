@@ -37,7 +37,7 @@ jobs:
         env:
           VITE_USE_SUPABASE: 'false'
           VITE_STAGING: 'true'
-          VITE_TEST_LOG_ENDPOINT: ${{ vars.VITE_TEST_LOG_ENDPOINT }}
+          VITE_TEST_LOG_ENDPOINT: https://map-profile-test-logs.avan77333.workers.dev
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
