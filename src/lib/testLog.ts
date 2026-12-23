@@ -236,6 +236,11 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
+
+  // Отправляем контрольное событие при каждом запуске staging-сессии.
+  // Оно подтверждает работу цепочки browser → Worker → KV даже если
+  // пользователь ещё не нажал ни одной кнопки.
+  recordTestLog({ category: 'app', action: 'session_start', screen: location.pathname })
   void flushTestLog()
 
   return () => {
