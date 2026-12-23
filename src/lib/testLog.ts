@@ -17,11 +17,13 @@ const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
 const FLUSH_DELAY_MS = 1000
+const MAX_RETRY_DELAY_MS = 8000
 let memoryEntries: TestLogEntry[] = []
 let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
 let flushTimer: ReturnType<typeof setTimeout> | undefined
+let retryDelayMs = FLUSH_DELAY_MS
 
 const SAFE_DETAIL_KEYS = new Set([
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
@@ -87,6 +89,14 @@ function scheduleFlush(): void {
   }, FLUSH_DELAY_MS)
 }
 
+function scheduleRetry(delayMs: number): void {
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = setTimeout(() => {
+    flushTimer = undefined
+    void flushTestLog()
+  }, delayMs)
+}
+
 export function recordTestLog(input: TestLogInput): void {
   if (typeof window === 'undefined') return
   const safe = safeDetails(input.details)
@@ -114,6 +124,7 @@ export async function flushTestLog(): Promise<void> {
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
+  let shouldRetry = false
   try {
     const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
       method: 'POST',
@@ -130,17 +141,25 @@ export async function flushTestLog(): Promise<void> {
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
     uploaded = true
   } catch {
-    // Keep the queue for the next event or a manual retry. Never block app usage.
+    // Keep the queue and retry with bounded backoff; logging never blocks app usage.
+    shouldRetry = true
   } finally {
     flushInProgress = false
-    // Drain queued events in bounded batches without creating one request per event.
-    if (uploaded && pendingEntries.length > 0) void flushTestLog()
+    if (uploaded) retryDelayMs = FLUSH_DELAY_MS
+    if (uploaded && pendingEntries.length > 0) {
+      void flushTestLog()
+    } else if (shouldRetry && pendingEntries.length > 0) {
+      const delay = retryDelayMs
+      retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS)
+      scheduleRetry(delay)
+    }
   }
 }
 
 export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
+  retryDelayMs = FLUSH_DELAY_MS
   if (flushTimer) clearTimeout(flushTimer)
   flushTimer = undefined
   try {
