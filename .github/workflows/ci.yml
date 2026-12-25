@@ -22,6 +22,12 @@ jobs:
       - run: node --check scripts/sync-test-logs.mjs
       - run: node --check cloudflare/test-logs-worker.mjs
       - run: node --check scripts/verify-pages-env.mjs
+      - name: Verify isolated Lab Pages environment
+        run: npm run verify:pages-env
+        env:
+          VITE_STAGING: 'true'
+          VITE_USE_SUPABASE: 'false'
+          VITE_TEST_LOG_ENDPOINT: https://map-profile-test-logs.avan77333.workers.dev
 
   edge-functions:
     runs-on: ubuntu-latest
