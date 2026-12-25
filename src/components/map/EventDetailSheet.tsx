@@ -5,7 +5,7 @@ import type { RoadEvent } from '../../types/event'
 
 interface Props {
   event: RoadEvent | null
-  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<void>
+  onVote: (eventId: string, vote: 'yes' | 'no') => Promise<boolean>
   // Блок 6: «Подтвердить, что событие всё ещё актуально».
   onConfirmRelevant: (eventId: string) => Promise<void>
   onClose: () => void
@@ -28,6 +28,7 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
   // юзера (одно правило на событие в vote_on_event), но без этого кнопки
   // визуально выглядят активными, будто голос не засчитался.
   const [voted, setVoted] = useState(false)
+  const [voteError, setVoteError] = useState<string | null>(null)
   // Блок 6: аналогично блокируем повторный тап по «Ещё актуально» —
   // RPC можно вызывать многократно, но кнопка не должна вести себя как
   // будто ничего не произошло.
@@ -37,6 +38,7 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
   // сбросу в EventAheadAlert по alerts[0]?.event.id.
   useEffect(() => {
     setVoted(false)
+    setVoteError(null)
     setConfirmed(false)
   }, [event?.id])
 
@@ -51,8 +53,13 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
 
   const handleVote = async (vote: 'yes' | 'no') => {
     if (voted) return
-    await onVote(event.id, vote)
-    setVoted(true)
+    const accepted = await onVote(event.id, vote)
+    if (accepted) {
+      setVoted(true)
+      setVoteError(null)
+    } else {
+      setVoteError('Голос не принят. Проверьте соединение и интервал между голосами (30 секунд).')
+    }
   }
 
   const handleConfirmRelevant = async () => {
@@ -121,6 +128,14 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
             fontSize: FONT.base, fontWeight: 600, cursor: voted ? 'default' : 'pointer',
           }}>👎 Нет ({event.negativeVotes})</button>
         </div>
+        {voteError && (
+          <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{voteError}</div>
+        )}
+        {voted && (
+          <div style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+            Голос учтён. Повторный голос по событию доступен через 30 секунд.
+          </div>
+        )}
 
         <button onClick={() => void handleConfirmRelevant()} disabled={confirmed} style={{
           width: '100%', padding: '12px', marginBottom: SPACING.sm,

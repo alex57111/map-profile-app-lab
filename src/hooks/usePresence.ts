@@ -17,7 +17,7 @@ const MAX_FIX_AGE_MS = 20_000 // позицию старше — не отпра
 
 const NO_USERS: OnlineUser[] = []
 
-export function usePresence(position: GPSPosition | null) {
+export function usePresence(position: GPSPosition | null, suspended = false) {
   const auth = useAuth()
   const authenticated = auth.status === 'authenticated'
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>(NO_USERS)
@@ -45,6 +45,13 @@ export function usePresence(position: GPSPosition | null) {
   // Отправка своей позиции.
   useEffect(() => {
     if (!PRESENCE_ENABLED || !authenticated) return
+    // В режиме GPS Simulator нельзя публиковать ни тестовую, ни последнюю
+    // реальную позицию. Очистка предыдущего presence выполняется при смене
+    // suspended и при размонтировании карты.
+    if (suspended) {
+      removePresenceRemote().catch(() => { /* серверный TTL остаётся страховкой */ })
+      return
+    }
     let stopped = false
     const tick = () => {
       const p = posRef.current
@@ -66,7 +73,7 @@ export function usePresence(position: GPSPosition | null) {
       remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authenticated])
+  }, [authenticated, suspended])
 
   // Список онлайн — только админ.
   useEffect(() => {
