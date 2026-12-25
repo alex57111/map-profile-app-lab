@@ -25,6 +25,9 @@ jobs:
       - run: node --check scripts/build-lab.mjs
       - name: Build isolated Lab preview
         run: npm run build:lab
+      - name: Probe Lab test-log Worker ingest
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/live-test-logs'
+        run: node scripts/probe-test-logs.mjs
       - name: Verify isolated Lab Pages environment
         run: npm run verify:pages-env
         env:
