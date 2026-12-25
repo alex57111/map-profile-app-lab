@@ -2,6 +2,7 @@
 import { db, supabase } from "../../supabase"
 import { Sentry } from "../../sentry"
 import type { EventsAdapter } from "../interface"
+import { createRequestId } from "../../idempotency"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
 import { applyChange, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
 
@@ -45,6 +46,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
       p_type: payload.type, p_lat: payload.lat, p_lng: payload.lng, p_description: payload.description ?? null,
       p_heading: payload.heading ?? null, p_end_lat: payload.endLat ?? null,
       p_end_lng: payload.endLng ?? null, p_zone_limit_kmh: payload.zoneLimitKmh ?? null,
+      p_client_request_id: payload.clientRequestId ?? createRequestId(),
     })
     if (error || !data) throw new Error(String(error?.message ?? "Create event failed"))
     return toEvent(data)

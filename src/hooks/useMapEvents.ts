@@ -5,6 +5,7 @@ import { Sentry } from '../lib/sentry'
 import { notifyEventCreated, syncEventPosts } from '../lib/notifyEvent'
 import type { RoadEvent, CreateEventPayload } from '../types/event'
 import type { Coords } from '../types/geo'
+import { clearPendingRequestId, getOrCreateRequestId } from '../lib/idempotency'
 
 export interface MapBounds { minLat: number; maxLat: number; minLng: number; maxLng: number }
 
@@ -14,6 +15,7 @@ export function useMapEvents(_bounds: MapBounds | null) {
   const [events, setEvents] = useState<RoadEvent[]>([])
   const [creating, setCreating] = useState(false)
   const unsubRef = useRef<(() => void) | null>(null)
+  const pendingCreateRequests = useRef(new Map<string, string>())
 
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
@@ -28,8 +30,12 @@ export function useMapEvents(_bounds: MapBounds | null) {
 
   const createEvent = useCallback(async (payload: CreateEventPayload): Promise<void> => {
     setCreating(true)
+    const { clientRequestId: suppliedRequestId, ...intent } = payload
+    const fingerprint = JSON.stringify(intent)
+    const clientRequestId = suppliedRequestId ?? getOrCreateRequestId(pendingCreateRequests.current, fingerprint)
     try {
-      const created = await eventsAdapter.createEvent(payload)
+      const created = await eventsAdapter.createEvent({ ...payload, clientRequestId })
+      if (!suppliedRequestId) clearPendingRequestId(pendingCreateRequests.current, fingerprint, clientRequestId)
       notifyEventCreated(created.id, created.lat, created.lng)
     } catch (e) {
       Sentry.captureException(e, {
