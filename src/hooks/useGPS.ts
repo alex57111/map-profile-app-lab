@@ -26,15 +26,32 @@ export function useGPS(): GPSState & { start: () => void; stop: () => void } {
         saveLastFix(pos.lat, pos.lng)
         setState((s) => ({ ...s, position: pos, status: 'active', error: null, lastFixAt: pos.timestamp, lastAccuracy: pos.accuracy }))
       },
-      onHeartbeat: ({ at, accuracy }) => {
+      onHeartbeat: ({ at, accuracy, travelHeading }) => {
         // Не чаще раза в 3 с — иначе лишние перерисовки экрана карты.
         if (!mountedRef.current || at - hbStateAt.current < 3_000) return
         hbStateAt.current = at
-        setState((s) => ({ ...s, lastFixAt: at, lastAccuracy: accuracy }))
+        setState((s) => ({
+          ...s,
+          position: s.position ? { ...s.position, travelHeading } : s.position,
+          lastFixAt: at,
+          lastAccuracy: accuracy,
+        }))
+      },
+      onTravelHeadingReset: () => {
+        if (!mountedRef.current) return
+        setState((s) => s.position?.travelHeading == null ? s : {
+          ...s,
+          position: { ...s.position!, travelHeading: null },
+        })
       },
       onError: (status, msg, code) => {
         if (!mountedRef.current) return
-        setState((s) => ({ ...s, status, error: msg }))
+        setState((s) => ({
+          ...s,
+          position: s.position ? { ...s.position, travelHeading: null } : s.position,
+          status,
+          error: msg,
+        }))
         // 'lost' (POSITION_UNAVAILABLE) — обычный кейс на въезде в тоннель/паркинг,
         // не шлём в Sentry как ошибку, чтобы не засорять — остальное репортим.
         if (status !== 'lost') {

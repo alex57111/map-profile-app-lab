@@ -35,8 +35,13 @@ export function useAverageSpeedZone(
   const activeZoneRef = useRef<ZoneState | null>(null)
   const notifiedEnterRef = useRef<Set<string>>(new Set())
 
-  // Всё в одном вызове — вызывается при каждом обновлении позиции
-  if (!position) return
+  // Всё в одном вызове — вызывается при каждом обновлении позиции.
+  // Потеря пригодного GPS разрывает участок: не соединяем фиксы через паузу.
+  if (!position) {
+    if (activeZoneRef.current) notifiedEnterRef.current.delete(activeZoneRef.current.zoneId)
+    activeZoneRef.current = null
+    return
+  }
 
   try {
     const speedZones = events.filter((e) => e.type === "speed_zone")
