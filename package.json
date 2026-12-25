@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
-    "verify": "npm run typecheck && npm test && npm run build"
+    "verify": "npm run typecheck && npm test && npm run build",
+    "verify:pages-env": "node scripts/verify-pages-env.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.1",
