@@ -22,6 +22,9 @@ jobs:
       - run: node --check scripts/sync-test-logs.mjs
       - run: node --check cloudflare/test-logs-worker.mjs
       - run: node --check scripts/verify-pages-env.mjs
+      - run: node --check scripts/build-lab.mjs
+      - name: Build isolated Lab preview
+        run: npm run build:lab
       - name: Verify isolated Lab Pages environment
         run: npm run verify:pages-env
         env:
