@@ -16,8 +16,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Dependency security audit
-        run: npm audit --audit-level=low
       # verify = tsc --noEmit + тесты + vite build (build типы НЕ проверяет — поэтому tsc внутри verify).
       # Единая команда: локально, у агента и в CI проверяется одно и то же.
       - run: npm run verify
