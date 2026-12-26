@@ -153,7 +153,7 @@ $$;
 revoke all on function public.remove_test_presence(uuid) from public, anon;
 grant execute on function public.remove_test_presence(uuid) to authenticated;
 
-drop function if exists public.has_app_access();
+drop function if exists private.has_app_access();
 drop function if exists public.is_telegram_user_allowed(bigint);
 drop table if exists private.telegram_access_allowlist;
 drop schema if exists private;
