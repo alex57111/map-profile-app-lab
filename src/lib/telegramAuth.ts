@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { getInitData, getTelegramWebApp, isInsideTelegram } from './telegram'
+import { getTelegramUserId, getTelegramWebApp, isInsideTelegram } from './telegram'
 import { Sentry } from './sentry'
 import { recordTestLog } from './testLog'
 
@@ -12,7 +12,7 @@ function logTelegramAuth(action: string, details: Record<string, string | number
 
 function safeServerErrorCode(value: unknown): string | undefined {
   const allowed = new Set([
-    'not_configured', 'bad_request', 'invalid_init_data', 'create_failed',
+    'not_configured', 'bad_request', 'access_denied', 'access_check_failed', 'create_failed',
     'update_failed', 'sign_in_failed', 'internal', 'method_not_allowed',
   ])
   return typeof value === 'string' && allowed.has(value) ? value : undefined
@@ -20,7 +20,7 @@ function safeServerErrorCode(value: unknown): string | undefined {
 
 export async function trySignInWithTelegram(): Promise<boolean> {
   const webApp = getTelegramWebApp()
-  const initData = getInitData()
+  const telegramUserId = getTelegramUserId()
   if (!USE_SUPABASE) {
     logTelegramAuth('telegram_auth_skipped', { reason: 'supabase_disabled' })
     return false
@@ -29,18 +29,17 @@ export async function trySignInWithTelegram(): Promise<boolean> {
     logTelegramAuth('telegram_auth_skipped', { reason: 'telegram_sdk_unavailable' })
     return false
   }
-  if (!isInsideTelegram() || !initData) {
+  if (!isInsideTelegram() || telegramUserId === null) {
     logTelegramAuth('telegram_auth_skipped', {
-      reason: 'init_data_empty',
+      reason: 'telegram_user_id_unavailable',
       telegramPresent: true,
-      initDataLength: initData.length,
     })
     return false
   }
 
   try {
     const { data, error } = await supabase.functions.invoke('telegram-auth', {
-      body: { initData },
+      body: { telegramUserId },
     })
     const s = data as { access_token?: string; refresh_token?: string } | null
     if (error || !s?.access_token || !s?.refresh_token) {
