@@ -79,6 +79,7 @@ export function AuthProvider({ children }: Props) {
             Sentry.captureException(e, { tags: { op: 'AuthProvider', stage: 'lab_admin_auto_restore' } })
           }
         }
+        if (cancelled) return
         recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'authenticated' } })
         setState({ status: 'authenticated', user })
       }
