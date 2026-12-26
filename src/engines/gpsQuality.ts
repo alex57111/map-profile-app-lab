@@ -38,9 +38,10 @@ export function gpsQuality(gps: GPSState, now: number): GpsQuality {
 }
 
 
-/** Manual event creation is allowed only with a fresh, accurate GPS fix. */
-export function canCreateManualEvent(gps: GPSState, now: number, simulationMode = false): boolean {
+/** Manual event creation gate: good GPS for ordinary users; simulator/admin may bypass it. */
+export function canCreateManualEvent(gps: GPSState, now: number, simulationMode = false, adminMode = false): boolean {
   // GPS TEST is an explicit simulator, not a physical fix. It may create
   // test events at its exact simulated coordinate, including poor-quality tests.
-  return gps.position !== null && (simulationMode || gpsQuality(gps, now) === 'good')
+  // Admins may choose a point directly on the map when GPS is unavailable.
+  return adminMode || (gps.position !== null && (simulationMode || gpsQuality(gps, now) === 'good'))
 }
