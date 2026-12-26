@@ -22,6 +22,7 @@ import { fetchIpLocation } from "../lib/ipLocation"
 import { useIdleTimer } from "../hooks/useIdleTimer"
 import { COLORS, TAB_HEIGHT } from "../components/ui/tokens"
 import { useGPS } from "../hooks/useGPS"
+import { useAuth } from "../hooks/useAuth"
 import { isNativeLocationRuntime, requestNativeLocationPermission } from "../engines/nativeLocationSource"
 import { useMapEvents } from "../hooks/useMapEvents"
 import { usePresence } from "../hooks/usePresence"
@@ -66,6 +67,22 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
+  const { isAdmin: checkAdminStatus } = useAuth()
+  const [adminMode, setAdminMode] = useState(false)
+  useEffect(() => {
+    if (authStatus !== 'authenticated') {
+      setAdminMode(false)
+      return
+    }
+    let cancelled = false
+    checkAdminStatus().then((value) => {
+      if (!cancelled) setAdminMode(value)
+    }).catch(() => {
+      if (!cancelled) setAdminMode(false)
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authStatus])
   // Road matching is display-only. GPS TEST keeps its exact simulated coordinate;
   // all proximity, speed, presence and route calculations use the raw GPS fix.
   const mapDisplayPosition = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
@@ -73,8 +90,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
   authStatusRef.current = authStatus
+  const adminModeRef = useRef(adminMode)
+  adminModeRef.current = adminMode
   const currentGpsQuality = gpsQuality(gps, Date.now())
-  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now(), gps.simulated)
+  const canCreateEvent = authStatus === 'authenticated' && canCreateManualEvent(gps, Date.now(), gps.simulated, adminMode)
   const [simulatorPanel, setSimulatorPanel] = useState<'open' | 'minimized' | 'closed'>('open')
   const mapRef = useRef<L.Map | null>(null)
 
@@ -377,7 +396,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     options?: { description?: string; heading?: number; endLat?: number; endLng?: number; zoneLimitKmh?: number }
   ): Promise<boolean> => {
     const hasValidFix = () => authStatusRef.current === 'authenticated' &&
-      canCreateManualEvent(gpsRef.current, Date.now(), gpsRef.current.simulated)
+      canCreateManualEvent(gpsRef.current, Date.now(), gpsRef.current.simulated, adminModeRef.current)
     if (!hasValidFix()) {
       recordTestLog({ category: 'business', action: 'event_create_blocked', screen: 'map', details: { result: 'gps_or_telegram_auth_not_ready' } })
       return false
@@ -470,10 +489,13 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [confirmEventRelevant])
 
   const handleFABPress = useCallback(() => {
-    if (selecting || !canCreateEvent || !gps.position) return
-    const center = { lat: gps.position.lat, lng: gps.position.lng }
+    if (selecting || !canCreateEvent) return
+    const center = gps.position
+      ? { lat: gps.position.lat, lng: gps.position.lng }
+      : adminMode ? mapCenterRef.current : null
+    if (!center) return
     setPendingCoords(center); setAddSheetOpen(true)
-  }, [canCreateEvent, gps.position, selecting])
+  }, [adminMode, canCreateEvent, gps.position, selecting])
 
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
