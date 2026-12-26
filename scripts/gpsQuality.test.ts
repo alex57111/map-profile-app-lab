@@ -56,14 +56,21 @@ t('валидность точности: null/NaN/Infinity/ноль не при
   assert.equal(isValidGpsAccuracy(Number.NaN), false)
   assert.equal(isValidGpsAccuracy(Number.POSITIVE_INFINITY), false)
 })
-t('ручное событие разрешено только при свежем хорошем GPS и наличии позиции', () => {
+t('обычный пользователь создаёт событие только при хорошем GPS; GPS TEST и админ имеют отдельные разрешения', () => {
   const position = { lat: 52, lng: 36, heading: 0, speed: 0, accuracy: 10, timestamp: NOW }
   assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 10 }), NOW), true)
-  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW), false)
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW), false,
+    'ordinary user is blocked by poor GPS')
   assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 100 }), NOW, true), true,
     'GPS TEST can create events at its simulated coordinates even in poor-quality mode')
-  assert.equal(canCreateManualEvent(st({ position: null, status: 'lost', lastFixAt: NOW }), NOW), false)
-  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW - 31_000 }), NOW), false)
+  assert.equal(canCreateManualEvent(st({ position: null, status: 'lost', lastFixAt: NOW }), NOW), false,
+    'ordinary user is blocked when GPS position is unavailable')
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW - 31_000 }), NOW), false,
+    'ordinary user is blocked by stale GPS')
+  assert.equal(canCreateManualEvent(st({ position: null, status: 'lost' }), NOW, false, true), true,
+    'admin can select a point on the map without a GPS fix')
+  assert.equal(canCreateManualEvent(st({ position, lastFixAt: NOW, lastAccuracy: 500 }), NOW, false, true), true,
+    'admin can create events when GPS quality is poor')
 })
 
 let fail = 0
