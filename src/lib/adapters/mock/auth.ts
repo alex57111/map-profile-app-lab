@@ -55,6 +55,9 @@ export const mockAuthAdapter: AuthAdapter = {
     }
     localStorage.setItem(MOCK_ADMIN_KEY, '1')
   },
+  async restoreLabAdmin(): Promise<void> {
+    // No automatic Lab owner in mock mode.
+  },
   async isAdmin(): Promise<boolean> {
     return localStorage.getItem(MOCK_ADMIN_KEY) === '1'
   },

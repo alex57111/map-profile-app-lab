@@ -3,6 +3,7 @@ import { useAdapters } from './useAdapters'
 import { Sentry } from '../lib/sentry'
 import { recordTestLog } from '../lib/testLog'
 import { trySignInWithTelegram } from '../lib/telegramAuth'
+import { getTelegramUserId } from '../lib/telegram'
 import type { AuthState, UserProfile } from '../types/user'
 
 type AuthContextValue = AuthState & {
@@ -21,6 +22,15 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 // v2.48: в режиме Supabase вход только через Telegram; в mock-режиме (разработка) анонимный вход остаётся.
 const SUPABASE_STRICT = import.meta.env.VITE_USE_SUPABASE === 'true'
+const LAB_ADMIN_TELEGRAM_ID = 6860457401
+const LAB_PREVIEW_HOST_SUFFIX = '.map-profile-app-lab-preview.pages.dev'
+
+function shouldAutoRestoreLabAdmin(): boolean {
+  return SUPABASE_STRICT
+    && typeof window !== 'undefined'
+    && window.location.hostname.endsWith(LAB_PREVIEW_HOST_SUFFIX)
+    && getTelegramUserId() === LAB_ADMIN_TELEGRAM_ID
+}
 
 interface Props { children: ReactNode }
 
@@ -57,6 +67,19 @@ export function AuthProvider({ children }: Props) {
       }
       if (cancelled) return
       if (user) {
+        // Lab-only: restore admin mode on each fresh Mini App launch for the
+        // single allowlisted owner. The RPC independently verifies auth.uid()
+        // against the private Telegram allowlist; no client-supplied ID grants access.
+        if (shouldAutoRestoreLabAdmin()) {
+          try {
+            await auth.restoreLabAdmin()
+            recordTestLog({ category: 'app', action: 'lab_admin_auto_restore', details: { status: 'restored' } })
+          } catch (e) {
+            recordTestLog({ category: 'app', action: 'lab_admin_auto_restore', details: { status: 'denied_or_failed' } })
+            Sentry.captureException(e, { tags: { op: 'AuthProvider', stage: 'lab_admin_auto_restore' } })
+          }
+        }
+        if (cancelled) return
         recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'authenticated' } })
         setState({ status: 'authenticated', user })
       }
