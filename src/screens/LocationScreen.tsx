@@ -447,6 +447,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [createEvent])
 
   const handleVote = useCallback(async (eventId: string, vote: "yes" | "no"): Promise<boolean> => {
+    if (authStatus !== 'authenticated') return false
     recordTestLog({ category: "business", action: "event_vote_started", screen: "map", details: { target: vote } })
     const accepted = await voteOnEvent(eventId, vote)
     recordTestLog({
@@ -456,9 +457,10 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       details: { target: vote, result: accepted ? 'success' : 'rate_limited_or_unverified' },
     })
     return accepted
-  }, [voteOnEvent])
+  }, [voteOnEvent, authStatus])
 
   const handleConfirmRelevant = useCallback(async (eventId: string): Promise<boolean> => {
+    if (authStatus !== 'authenticated') return false
     const accepted = await confirmEventRelevant(eventId)
     recordTestLog({
       category: 'business',
@@ -467,7 +469,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       details: { result: accepted ? 'success' : 'cooldown_or_unverified' },
     })
     return accepted
-  }, [confirmEventRelevant])
+  }, [confirmEventRelevant, authStatus])
 
   const handleFABPress = useCallback(() => {
     if (selecting || !canCreateEvent || !gps.position) return
@@ -796,7 +798,17 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
           display: "flex", alignItems: "center", justifyContent: "center",
           fontSize: 20, zIndex: 500, pointerEvents: "none",
         }}>
-          {authStatus === 'loading' ? '⏳' : '🔒'}
+          {authStatus === 'loading' ? '⏳' : authStatus === 'guest' ? '👁️' : '🔒'}
+        </div>
+      )}
+
+      {authStatus === 'guest' && (
+        <div style={{
+          position: "absolute", left: 16, right: 16, bottom: 150, zIndex: 600,
+          padding: "10px 14px", borderRadius: 12, textAlign: "center",
+          backgroundColor: "rgba(26,26,26,0.92)", color: "#fff", fontSize: 13, fontWeight: 600,
+        }}>
+          Гостевой режим: карта и GPS доступны. Создание событий, голосование и онлайн-присутствие требуют входа через Telegram.
         </div>
       )}
 
