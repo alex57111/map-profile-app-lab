@@ -1,7 +1,7 @@
 // Lab-only ID login: the submitted Telegram ID is checked against the private allowlist.
 // This intentionally skips Telegram signature verification and is not production authentication.
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { derivePassword, tgEmail } from './verify.ts'
+import { derivePassword, telegramUserIdFromInitData, tgEmail } from './verify.ts'
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -29,15 +29,19 @@ Deno.serve(async (req: Request) => {
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !anonKey || !serviceKey) return json({ error: 'not_configured' }, 503)
-  let telegramUserId: number
+  let telegramUserId: number | null = null
   try {
     const body = await req.json()
     const value = body?.telegramUserId
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
-      return json({ error: 'bad_request' }, 400)
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+      telegramUserId = value
+    } else if (typeof body?.initData === 'string') {
+      // Compatibility with already-open/older Lab clients: extract only the ID.
+      // No Telegram signature is checked; the private allowlist remains mandatory.
+      telegramUserId = telegramUserIdFromInitData(body.initData)
     }
-    telegramUserId = value
   } catch { return json({ error: 'bad_request' }, 400) }
+  if (telegramUserId === null) return json({ error: 'bad_request' }, 400)
   const opts = { auth: { persistSession: false, autoRefreshToken: false } }
   const admin = createClient(url, serviceKey, opts)
   const anon = createClient(url, anonKey, opts)
