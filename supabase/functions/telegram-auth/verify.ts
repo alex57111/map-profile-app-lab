@@ -1,4 +1,19 @@
 // Telegram Mini App initData verification: HMAC primary, official Ed25519 fallback.
+/** Extracts the Telegram ID from initData without validating its signature (Lab-only compatibility). */
+export function telegramUserIdFromInitData(initData: string): number | null {
+  if (typeof initData !== 'string' || !initData || initData.length > 8_192) return null
+  try {
+    const raw = new URLSearchParams(initData).get('user')
+    if (!raw) return null
+    const user: unknown = JSON.parse(raw)
+    if (!user || typeof user !== 'object') return null
+    const id = (user as Record<string, unknown>).id
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
+  } catch {
+    return null
+  }
+}
+
 export interface TgUser {
   id: number
   first_name?: string
