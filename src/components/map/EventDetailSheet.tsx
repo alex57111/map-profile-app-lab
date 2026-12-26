@@ -126,47 +126,59 @@ export function EventDetailSheet({ event, onVote, onConfirmRelevant, onClose }: 
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: SPACING.sm, marginBottom: SPACING.sm }}>
-          <button onClick={() => void handleVote('yes')} disabled={voted} style={{
-            flex: 1, padding: '12px',
-            backgroundColor: voted ? COLORS.bgElevated : COLORS.success + '22',
-            border: `1px solid ${voted ? COLORS.border : COLORS.success}`,
-            borderRadius: RADIUS.md, color: voted ? COLORS.textDisabled : COLORS.success,
-            fontSize: FONT.base, fontWeight: 600, cursor: voted ? 'default' : 'pointer',
-          }}>👍 Да ({event.positiveVotes})</button>
-          <button onClick={() => void handleVote('no')} disabled={voted} style={{
-            flex: 1, padding: '12px',
-            backgroundColor: voted ? COLORS.bgElevated : COLORS.error + '22',
-            border: `1px solid ${voted ? COLORS.border : COLORS.error}`,
-            borderRadius: RADIUS.md, color: voted ? COLORS.textDisabled : COLORS.error,
-            fontSize: FONT.base, fontWeight: 600, cursor: voted ? 'default' : 'pointer',
-          }}>👎 Нет ({event.negativeVotes})</button>
-        </div>
-        {voteError && (
-          <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{voteError}</div>
-        )}
-        {voted && (
-          <div style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
-            Голос учтён. Повторный голос по событию доступен через 30 секунд.
+        {event.authorId === 'osm' ? (
+          <div style={{
+            backgroundColor: COLORS.bgElevated, borderRadius: RADIUS.md,
+            padding: SPACING.sm, marginBottom: SPACING.sm,
+            color: COLORS.textSecond, fontSize: FONT.xs,
+          }}>
+            Данные OpenStreetMap. Голосование и подтверждение доступны только для событий водителей.
           </div>
-        )}
+        ) : (
+          <>
+            <div style={{ display: 'flex', gap: SPACING.sm, marginBottom: SPACING.sm }}>
+              <button onClick={() => void handleVote('yes')} disabled={voted} style={{
+                flex: 1, padding: '12px',
+                backgroundColor: voted ? COLORS.bgElevated : COLORS.success + '22',
+                border: `1px solid ${voted ? COLORS.border : COLORS.success}`,
+                borderRadius: RADIUS.md, color: voted ? COLORS.textDisabled : COLORS.success,
+                fontSize: FONT.base, fontWeight: 600, cursor: voted ? 'default' : 'pointer',
+              }}>👍 Да ({event.positiveVotes})</button>
+              <button onClick={() => void handleVote('no')} disabled={voted} style={{
+                flex: 1, padding: '12px',
+                backgroundColor: voted ? COLORS.bgElevated : COLORS.error + '22',
+                border: `1px solid ${voted ? COLORS.border : COLORS.error}`,
+                borderRadius: RADIUS.md, color: voted ? COLORS.textDisabled : COLORS.error,
+                fontSize: FONT.base, fontWeight: 600, cursor: voted ? 'default' : 'pointer',
+              }}>👎 Нет ({event.negativeVotes})</button>
+            </div>
+            {voteError && (
+              <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{voteError}</div>
+            )}
+            {voted && (
+              <div style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+                Голос учтён. Повторный голос по событию доступен через 30 секунд.
+              </div>
+            )}
 
-        {confirmError && (
-          <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{confirmError}</div>
+            {confirmError && (
+              <div role="alert" style={{ color: COLORS.error, fontSize: FONT.xs, marginBottom: SPACING.sm }}>{confirmError}</div>
+            )}
+            {confirmed && (
+              <div role="status" style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
+                Актуальность события подтверждена.
+              </div>
+            )}
+            <button onClick={() => void handleConfirmRelevant()} disabled={confirmed || confirming} style={{
+              width: '100%', padding: '12px', marginBottom: SPACING.sm,
+              backgroundColor: confirmed ? COLORS.bgElevated : (stale ? COLORS.error + '18' : COLORS.bgElevated),
+              border: `1px solid ${confirmed ? COLORS.border : (stale ? COLORS.error : COLORS.border)}`,
+              borderRadius: RADIUS.md,
+              color: confirmed ? COLORS.textDisabled : COLORS.textPrimary,
+              fontSize: FONT.sm, fontWeight: 600, cursor: confirmed ? 'default' : 'pointer',
+            }}>{confirmed ? '✅ Подтверждено' : '🔄 Ещё актуально'}</button>
+          </>
         )}
-        {confirmed && (
-          <div role="status" style={{ color: COLORS.textDisabled, fontSize: FONT.xs, marginBottom: SPACING.sm }}>
-            Актуальность события подтверждена.
-          </div>
-        )}
-        <button onClick={() => void handleConfirmRelevant()} disabled={confirmed || confirming} style={{
-          width: '100%', padding: '12px', marginBottom: SPACING.sm,
-          backgroundColor: confirmed ? COLORS.bgElevated : (stale ? COLORS.error + '18' : COLORS.bgElevated),
-          border: `1px solid ${confirmed ? COLORS.border : (stale ? COLORS.error : COLORS.border)}`,
-          borderRadius: RADIUS.md,
-          color: confirmed ? COLORS.textDisabled : COLORS.textPrimary,
-          fontSize: FONT.sm, fontWeight: 600, cursor: confirmed ? 'default' : 'pointer',
-        }}>{confirmed ? '✅ Подтверждено' : '🔄 Ещё актуально'}</button>
 
         <button onClick={onClose} style={{ width: '100%', padding: '12px', backgroundColor: 'transparent', color: COLORS.textSecond, border: 'none', fontSize: FONT.sm, cursor: 'pointer' }}>Закрыть</button>
       </div>
