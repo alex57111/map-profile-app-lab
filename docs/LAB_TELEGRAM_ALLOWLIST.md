@@ -1,25 +1,22 @@
 # Lab Telegram allowlist
 
-This isolated change is based on the v3.5 checkpoint and is intended for Lab only.
+This isolated change is based on the v3.5 checkpoint and is intended for the private Lab only.
 
 ## Access policy
-- The sole allowed Telegram account is @SVzer09, resolved from the existing verified Supabase account to immutable Telegram user ID 6860457401.
-- Only that Supabase auth user is inserted into the private access allowlist with role super_admin.
-- The allowlist is stored in a non-exposed private schema. Public and authenticated roles have no table privileges.
-- The app's profile reads/updates and privileged event/presence RPCs check the allowlist. Existing sessions for other users remain JWT-valid until expiry but are denied access by RLS/RPC checks.
-- Other Telegram accounts receive HTTP 403 from telegram-auth. If TELEGRAM_ALLOWED_USER_ID is missing or malformed, the function fails closed with HTTP 503.
-- The username is not used as the authorization key because Telegram usernames can change.
+- The sole permitted Telegram account is @SVzer09, Telegram user ID `6860457401`.
+- The app reads `Telegram.WebApp.initDataUnsafe.user.id` and sends that numeric ID to the Lab `telegram-auth` Edge Function.
+- The Edge Function checks the ID against the private database allowlist. Only ID `6860457401` is enabled with role `super_admin`.
+- The existing Supabase auth user/session flow is retained; the allowlist and existing profile/data access gates remain in place.
+- Other IDs are denied with HTTP 403. Malformed IDs are denied with HTTP 400.
+- Username is not used as the authorization key.
 
-## Signature verification
-- HMAC-SHA256 with TELEGRAM_BOT_TOKEN remains supported.
-- If HMAC fails and TELEGRAM_BOT_ID is configured, Telegram's official third-party Ed25519 validation is attempted.
-- Ed25519 requires the raw initData signature field and numeric bot ID. No unsigned fallback exists.
+## Explicit Lab-only limitation
+- This MVP intentionally does not verify Telegram initData signatures.
+- A client can forge the submitted numeric ID and impersonate the allowlisted account. This is a known and accepted limitation for private Lab testing only.
+- Do not use this flow in Production or expose the Lab to the public internet.
+- Re-enable server-side Telegram initData verification before any public release.
 
-## Required Lab Edge Function environment
-- TELEGRAM_ALLOWED_USER_ID: 6860457401.
-- TELEGRAM_BOT_ID: numeric ID of @MapProfileLabBot, required for Ed25519 fallback.
-- TELEGRAM_BOT_TOKEN: existing HMAC path; retain if configured.
-
-Do not put bot tokens in the repository or chat. Do not deploy the Edge Function or apply migration 0024 until the bot ID is confirmed and the Lab-only deployment/database change is explicitly approved.
-
-No production resource, Main branch, or v3.5 checkpoint is changed by this PR.
+## Deployment boundaries
+- Dedicated test Supabase project: `rozkposfqotsgkoqqabm`.
+- No Production resources, Main branch, or v3.5 checkpoint are changed.
+- PR remains Draft and is not merged.
