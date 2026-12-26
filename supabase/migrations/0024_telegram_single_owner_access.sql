@@ -88,7 +88,7 @@ create or replace function public.assert_real_user()
 returns void
 language plpgsql
 stable
-security definer
+security invoker
 set search_path = ''
 as $$
 begin
