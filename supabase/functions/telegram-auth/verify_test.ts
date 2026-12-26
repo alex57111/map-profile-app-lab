@@ -1,7 +1,7 @@
 // Run: deno test --allow-none supabase/functions/telegram-auth/verify_test.ts
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { derivePassword, displayNameOf, tgEmail, verifyInitData, verifyInitDataEd25519 } from './verify.ts'
+import { derivePassword, displayNameOf, tgEmail, telegramUserIdFromInitData, verifyInitData, verifyInitDataEd25519 } from './verify.ts'
 const TOKEN = '123456:TEST-token_not_real'
 const NOW = 1_800_000_000
 function sign(fields: Record<string, string>, token = TOKEN): string {
@@ -52,4 +52,15 @@ Deno.test('password is deterministic; profile helpers stay stable', async () => 
 Deno.test('display name fallback', () => {
   assert.equal(displayNameOf({ id: 1, username: 'bob' }), '@bob')
   assert.equal(displayNameOf({ id: 1 }), 'Водитель')
+})
+
+Deno.test('Lab ID-only compatibility extracts ID from legacy initData without checking signature', () => {
+  const legacy = new URLSearchParams({ user: JSON.stringify({ id: 6860457401 }), hash: 'not-validated' }).toString()
+  assert.equal(telegramUserIdFromInitData(legacy), 6860457401)
+})
+Deno.test('Lab ID-only compatibility rejects malformed or unsafe legacy IDs', () => {
+  assert.equal(telegramUserIdFromInitData('user=%7B'), null)
+  assert.equal(telegramUserIdFromInitData('auth_date=1'), null)
+  assert.equal(telegramUserIdFromInitData(new URLSearchParams({ user: JSON.stringify({ id: '6860457401' }) }).toString()), null)
+  assert.equal(telegramUserIdFromInitData(new URLSearchParams({ user: JSON.stringify({ id: 0 }) }).toString()), null)
 })
