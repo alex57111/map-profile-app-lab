@@ -5,7 +5,7 @@
 
 create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
-grant usage on schema private to service_role;
+grant usage on schema private to service_role, authenticated;
 
 create table if not exists private.telegram_access_allowlist (
   supabase_user_id uuid primary key references auth.users(id) on delete cascade,
@@ -48,14 +48,14 @@ begin
 end;
 $$;
 
-create or replace function public.has_app_access()
+create or replace function private.has_app_access()
 returns boolean
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select exists (
+  select auth.uid() is not null and exists (
     select 1
     from private.telegram_access_allowlist as a
     where a.supabase_user_id = auth.uid()
@@ -63,6 +63,9 @@ as $$
       and a.role = 'super_admin'
   );
 $$;
+revoke all on function private.has_app_access() from public, anon;
+grant execute on function private.has_app_access() to authenticated;
+
 create or replace function public.is_telegram_user_allowed(p_telegram_user_id bigint)
 returns boolean
 language sql
@@ -81,9 +84,6 @@ $function$;
 revoke all on function public.is_telegram_user_allowed(bigint) from public, anon, authenticated;
 grant execute on function public.is_telegram_user_allowed(bigint) to service_role;
 
-revoke all on function public.has_app_access() from public, anon;
-grant execute on function public.has_app_access() to authenticated;
-
 create or replace function public.assert_real_user()
 returns void
 language plpgsql
@@ -98,7 +98,7 @@ begin
   if coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then
     raise exception 'Telegram login required';
   end if;
-  if not public.has_app_access() then
+  if not private.has_app_access() then
     raise exception 'Access restricted to the approved Telegram account';
   end if;
 end;
@@ -109,13 +109,13 @@ grant execute on function public.assert_real_user() to authenticated;
 drop policy if exists profiles_select_own on public.profiles;
 create policy profiles_select_own on public.profiles
 for select to authenticated
-using (id = auth.uid() and public.has_app_access());
+using (id = auth.uid() and private.has_app_access());
 
 drop policy if exists profiles_update_own on public.profiles;
 create policy profiles_update_own on public.profiles
 for update to authenticated
-using (id = auth.uid() and public.has_app_access())
-with check (id = auth.uid() and public.has_app_access());
+using (id = auth.uid() and private.has_app_access())
+with check (id = auth.uid() and private.has_app_access());
 
 create or replace function public.become_admin(p_password text)
 returns void
