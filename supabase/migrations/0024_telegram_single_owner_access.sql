@@ -24,9 +24,10 @@ declare
 begin
   select u.id into v_user_id
   from auth.users as u
-  where u.raw_user_meta_data->>'telegram_id' = '6860457401'
-    and lower(u.raw_user_meta_data->>'username') = 'svzer09'
+  where lower(u.email) = 'tg6860457401@telegram-miniapp.local'
     and coalesce(u.is_anonymous, false) = false
+    and u.raw_user_meta_data->>'telegram_id' = '6860457401'
+    and lower(u.raw_user_meta_data->>'username') = 'svzer09'
   order by u.created_at desc
   limit 1;
 
