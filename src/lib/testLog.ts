@@ -236,6 +236,8 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
+  // Confirms browser → Worker → KV delivery even before the first user action.
+  recordTestLog({ category: 'app', action: 'session_start', screen: location.pathname })
   void flushTestLog()
 
   return () => {
