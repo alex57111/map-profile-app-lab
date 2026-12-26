@@ -26,7 +26,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
   const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? ''
   // Telegram bot tokens start with the numeric bot ID; allow an explicit override.
-  const botId = Deno.env.get('TELEGRAM_BOT_ID') ?? (botToken.match(/^(\\d+):/)?.[1] ?? '')
+  const botId = Deno.env.get('TELEGRAM_BOT_ID') ?? (botToken.match(/^(\d+):/)?.[1] ?? '')
   const url = Deno.env.get('SUPABASE_URL')
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
