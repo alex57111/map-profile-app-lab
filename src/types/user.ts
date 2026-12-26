@@ -9,4 +9,5 @@ export interface OnlineUser {
 export type AuthState =
   | { status: 'loading' }
   | { status: 'authenticated'; user: UserProfile }
+  | { status: 'guest'; user: UserProfile }
   | { status: 'unauthenticated' }
