@@ -26,13 +26,10 @@ Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
   const botToken = Deno.env.get('TELEGRAM_BOT_TOKEN') ?? ''
   const botId = Deno.env.get('TELEGRAM_BOT_ID') ?? ''
-  const allowedUserId = Deno.env.get('TELEGRAM_ALLOWED_USER_ID') ?? ''
   const url = Deno.env.get('SUPABASE_URL')
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
   if ((!botToken && !botId) || !url || !anonKey || !serviceKey) return json({ error: 'not_configured' }, 503)
-  // Fail closed until the one permitted numeric Telegram user ID is configured.
-  if (!/^\d+$/.test(allowedUserId)) return json({ error: 'access_not_configured' }, 503)
   let initData = ''
   try { initData = String((await req.json())?.initData ?? '') } catch { return json({ error: 'bad_request' }, 400) }
   let verification = botToken
@@ -48,12 +45,20 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'invalid_init_data' }, 401)
   }
   const tgUser = verification.user
-  if (String(tgUser.id) !== allowedUserId) return json({ error: 'access_denied' }, 403)
-  const email = tgEmail(tgUser.id)
-  const password = await derivePassword(serviceKey, tgUser.id)
   const opts = { auth: { persistSession: false, autoRefreshToken: false } }
   const admin = createClient(url, serviceKey, opts)
   const anon = createClient(url, anonKey, opts)
+  // The database private allowlist is the source of truth; service_role is the only caller.
+  const { data: allowed, error: allowError } = await admin.rpc('is_telegram_user_allowed', {
+    p_telegram_user_id: tgUser.id,
+  })
+  if (allowError) {
+    console.error('telegram-auth: allowlist lookup failed', allowError.message)
+    return json({ error: 'access_check_failed' }, 503)
+  }
+  if (allowed !== true) return json({ error: 'access_denied' }, 403)
+  const email = tgEmail(tgUser.id)
+  const password = await derivePassword(serviceKey, tgUser.id)
   const signIn = () => anon.auth.signInWithPassword({ email, password })
   try {
     let { data, error } = await signIn()
