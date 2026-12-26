@@ -62,6 +62,24 @@ as $$
       and a.role = 'super_admin'
   );
 $$;
+create or replace function public.is_telegram_user_allowed(p_telegram_user_id bigint)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $
+  select exists (
+    select 1
+    from private.telegram_access_allowlist as a
+    where a.telegram_user_id = p_telegram_user_id
+      and a.enabled
+      and a.role = 'super_admin'
+  );
+$;
+revoke all on function public.is_telegram_user_allowed(bigint) from public, anon, authenticated;
+grant execute on function public.is_telegram_user_allowed(bigint) to service_role;
+
 revoke all on function public.has_app_access() from public, anon;
 grant execute on function public.has_app_access() to authenticated;
 
