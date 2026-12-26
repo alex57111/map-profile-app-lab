@@ -270,9 +270,20 @@ export function LeafletMap({
     }
     if (!map) return
     if (!position) {
-      // Keep the last known marker visible, but turn it red when GPS is lost.
+      // Keep the last known location visible when GPS is off or has not produced
+      // a fix in this session. This marker is display-only and is never fed into
+      // GPS, presence, routing, proximity, or event-creation logic.
       if (ownMarkerRef.current) {
         ownMarkerRef.current.setIcon(arrowSvg(lastHeadingRef.current, gpsArrowColor, OWN_ARROW_SIZE))
+      } else {
+        const lastFix = loadLastFix()
+        if (lastFix) {
+          ownMarkerRef.current = L.marker([lastFix.lat, lastFix.lng], {
+            icon: arrowSvg(lastHeadingRef.current, gpsArrowColor, OWN_ARROW_SIZE),
+            zIndexOffset: 1000,
+            interactive: false,
+          }).addTo(map)
+        }
       }
       return
     }
