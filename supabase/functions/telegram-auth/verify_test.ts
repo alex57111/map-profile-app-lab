@@ -12,6 +12,7 @@ function sign(fields: Record<string, string>, token = TOKEN): string {
 }
 const user = JSON.stringify({ id: 4242, first_name: 'Алексей', last_name: 'К', username: 'alex' })
 const base = { auth_date: String(NOW - 60), query_id: 'AAH', user }
+const ED25519_FIXTURE = 'user=%7B%22id%22%3A279058397%2C%22first_name%22%3A%22Vladislav%20%2B%20-%20%3F%20%5C%2F%22%2C%22last_name%22%3A%22Kibenko%22%2C%22username%22%3A%22vdkfrost%22%2C%22language_code%22%3A%22ru%22%2C%22is_premium%22%3Atrue%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2F4FPEE4tmP3ATHa57u6MqTDih13LTOiMoKoLDRG4PnSA.svg%22%7D&chat_instance=8134722200314281151&chat_type=private&auth_date=1733584787&hash=2174df5b000556d044f3f020384e879c8efcab55ddea2ced4eb752e93e7080d6&signature=zL-ucjNyREiHDE8aihFwpfR9aggP2xiAo3NSpfe-p7IbCisNlDKlo7Kb6G4D0Ao2mBrSgEk4maLSdv6MLIlADQ'
 Deno.test('HMAC valid signature returns user', async () => {
   const u = await verifyInitData(sign(base), TOKEN, NOW)
   assert.equal(u?.id, 4242); assert.equal(displayNameOf(u!), 'Алексей К')
@@ -28,9 +29,17 @@ Deno.test('HMAC rejects malformed data and user IDs', async () => {
   assert.equal(await verifyInitData(sign({ ...base, user: JSON.stringify({ id: '4242' }) }), TOKEN, NOW), null)
 })
 Deno.test('Ed25519 verifies Telegram official production example', async () => {
-  const raw = 'user=%7B%22id%22%3A279058397%2C%22first_name%22%3A%22Vladislav%20%2B%20-%20%3F%20%5C%2F%22%2C%22last_name%22%3A%22Kibenko%22%2C%22username%22%3A%22vdkfrost%22%2C%22language_code%22%3A%22ru%22%2C%22is_premium%22%3Atrue%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2F4FPEE4tmP3ATHa57u6MqTDih13LTOiMoKoLDRG4PnSA.svg%22%7D&chat_instance=8134722200314281151&chat_type=private&auth_date=1733584787&hash=2174df5b000556d044f3f020384e879c8efcab55ddea2ced4eb752e93e7080d6&signature=zL-ucjNyREiHDE8aihFwpfR9aggP2xiAo3NSpfe-p7IbCisNlDKlo7Kb6G4D0Ao2mBrSgEk4maLSdv6MLIlADQ'
-  const result = await verifyInitDataEd25519(raw, '7342037359', 1733584790)
+  const result = await verifyInitDataEd25519(ED25519_FIXTURE, '7342037359', 1733584790)
   assert.equal(result.user?.id, 279058397)
+})
+Deno.test('Ed25519 rejects tampered data and missing signature', async () => {
+  const tampered = ED25519_FIXTURE.replace('chat_type=private', 'chat_type=group')
+  const badSignature = await verifyInitDataEd25519(tampered, '7342037359', 1733584790)
+  assert.equal(badSignature.user, null)
+  assert.equal(badSignature.reason, 'invalid_signature')
+  const missingSignature = await verifyInitDataEd25519('auth_date=1733584787&hash=00', '7342037359', 1733584790)
+  assert.equal(missingSignature.user, null)
+  assert.equal(missingSignature.reason, 'missing_signature')
 })
 Deno.test('Ed25519 rejects invalid bot ID', async () => {
   const result = await verifyInitDataEd25519('auth_date=1&hash=00', '0', NOW)
