@@ -68,7 +68,7 @@ language sql
 stable
 security definer
 set search_path = ''
-as $
+as $function$
   select exists (
     select 1
     from private.telegram_access_allowlist as a
@@ -76,7 +76,7 @@ as $
       and a.enabled
       and a.role = 'super_admin'
   );
-$;
+$function$;
 revoke all on function public.is_telegram_user_allowed(bigint) from public, anon, authenticated;
 grant execute on function public.is_telegram_user_allowed(bigint) to service_role;
 
