@@ -44,6 +44,11 @@ export const supabaseAuthAdapter: AuthAdapter = {
     const { error } = await (db as any).rpc("become_admin", { p_password: password })
     if (error) throw new Error(error.message)
   },
+  async restoreLabAdmin(): Promise<void> {
+    // The server binds this operation to auth.uid() and the private Lab allowlist.
+    const { error } = await db.rpc("restore_lab_super_admin")
+    if (error) throw new Error(error.message)
+  },
   async isAdmin(): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return false
