@@ -38,7 +38,7 @@ export function gpsQuality(gps: GPSState, now: number): GpsQuality {
 }
 
 
-/** Manual event creation is allowed only with a fresh, accurate GPS fix. */
+/** Manual event creation gate: good GPS for ordinary users; simulator/admin may bypass it. */
 export function canCreateManualEvent(gps: GPSState, now: number, simulationMode = false, adminMode = false): boolean {
   // GPS TEST is an explicit simulator, not a physical fix. It may create
   // test events at its exact simulated coordinate, including poor-quality tests.
