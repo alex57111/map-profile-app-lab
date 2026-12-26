@@ -80,6 +80,8 @@ export function ProfileScreen() {
     setAdminLoading(true)
     try {
       await auth.leaveAdmin()
+      const confirmed = await auth.isAdmin()
+      if (confirmed) throw new Error('Admin status was not cleared by the server')
       setIsAdmin(false)
     } catch (e) {
       Sentry.captureException(e, { tags: { op: 'ProfileScreen.leaveAdmin' } })
