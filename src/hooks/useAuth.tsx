@@ -73,9 +73,9 @@ export function AuthProvider({ children }: Props) {
         if (shouldAutoRestoreLabAdmin()) {
           try {
             await auth.restoreLabAdmin()
-            recordTestLog({ category: 'auth', action: 'lab_admin_auto_restore', details: { status: 'restored' } })
+            recordTestLog({ category: 'app', action: 'lab_admin_auto_restore', details: { status: 'restored' } })
           } catch (e) {
-            recordTestLog({ category: 'auth', action: 'lab_admin_auto_restore', details: { status: 'denied_or_failed' } })
+            recordTestLog({ category: 'app', action: 'lab_admin_auto_restore', details: { status: 'denied_or_failed' } })
             Sentry.captureException(e, { tags: { op: 'AuthProvider', stage: 'lab_admin_auto_restore' } })
           }
         }
