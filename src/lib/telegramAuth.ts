@@ -38,6 +38,16 @@ export async function trySignInWithTelegram(): Promise<boolean> {
     return false
   }
 
+  // Record only the presence of Telegram's optional Ed25519 field and parameter count.
+  // Never log initData values, hashes, signatures, Telegram IDs, or tokens.
+  const initParams = new URLSearchParams(initData)
+  logTelegramAuth('telegram_init_data_shape', {
+    signaturePresent: initParams.has('signature'),
+    hashPresent: initParams.has('hash'),
+    fieldCount: [...initParams.keys()].length,
+    initDataLength: initData.length,
+  })
+
   try {
     const { data, error } = await supabase.functions.invoke('telegram-auth', {
       body: { initData },

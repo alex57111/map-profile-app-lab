@@ -19,8 +19,10 @@ type AuthContextValue = AuthState & {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-// v2.48: в режиме Supabase вход только через Telegram; в mock-режиме (разработка) анонимный вход остаётся.
+// Supabase production policy remains Telegram-only. Lab staging may open a
+// restricted anonymous guest session so map/GPS/read-only flows remain testable.
 const SUPABASE_STRICT = import.meta.env.VITE_USE_SUPABASE === 'true'
+const LAB_GUEST_FALLBACK = SUPABASE_STRICT && import.meta.env.VITE_STAGING === 'true'
 
 interface Props { children: ReactNode }
 
@@ -47,9 +49,22 @@ export function AuthProvider({ children }: Props) {
           if (tgUser) user = tgUser
         }
       }
-      // v2.48: при работе с Supabase анонимный вход закрыт (сервер тоже отклоняет анонимов, SQL 0013).
-      // Нет входа через Telegram → «не авторизован» (экран-подсказка), старая анонимная сессия сбрасывается.
+      // Server-side SQL 0013 still rejects anonymous writes/votes/presence.
+      // In Lab staging only, preserve/create an anonymous session as a read-only
+      // guest so a Telegram signature failure does not hide the map and GPS tools.
       if (SUPABASE_STRICT && (!user || user.isAnonymous)) {
+        if (LAB_GUEST_FALLBACK) {
+          const guest = user ?? await auth.signInAnonymous().catch((e) => {
+            Sentry.captureException(e, { tags: { op: 'AuthProvider', stage: 'lab_guest_sign_in' } })
+            return null
+          })
+          if (cancelled) return
+          if (guest?.isAnonymous) {
+            recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'guest_readonly' } })
+            setState({ status: 'guest', user: guest })
+            return
+          }
+        }
         await auth.signOut().catch(() => {})
         recordTestLog({ category: 'app', action: 'auth_state', details: { status: 'unauthenticated' } })
         if (!cancelled) setState({ status: 'unauthenticated' })
