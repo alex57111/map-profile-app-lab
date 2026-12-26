@@ -21,14 +21,20 @@ function timingSafeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return diff === 0
 }
-function fromHex(value: string): Uint8Array {
+function fromHex(value: string): Uint8Array<ArrayBuffer> {
   if (!/^(?:[0-9a-f]{2})+$/i.test(value)) throw new Error('invalid_hex')
-  return new Uint8Array(value.match(/.{2}/g)!.map((x) => Number.parseInt(x, 16)))
+  const pairs = value.match(/.{2}/g)!
+  const out = new Uint8Array(new ArrayBuffer(pairs.length))
+  pairs.forEach((pair, i) => { out[i] = Number.parseInt(pair, 16) })
+  return out
 }
-function fromBase64Url(value: string): Uint8Array {
+function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/')
   const padded = base64 + '='.repeat((4 - base64.length % 4) % 4)
-  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))
+  const decoded = atob(padded)
+  const out = new Uint8Array(new ArrayBuffer(decoded.length))
+  for (let i = 0; i < decoded.length; i++) out[i] = decoded.charCodeAt(i)
+  return out
 }
 export type InitDataFailureReason =
   | 'empty' | 'too_long' | 'missing_hash' | 'malformed_hash' | 'signature_mismatch'
