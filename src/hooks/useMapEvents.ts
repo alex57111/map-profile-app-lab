@@ -22,14 +22,23 @@ export function useMapEvents(_bounds: MapBounds | null) {
   // мутаций делаем контрольный snapshot, чтобы UI не зависел от доставки WS.
   const refreshEvents = useCallback(async (reason: string): Promise<RoadEvent[] | null> => {
     try {
-      const revisionAtStart = eventRevisionRef.current
-      const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
-      // A newer Realtime update wins over a snapshot that started earlier.
-      if (revisionAtStart !== eventRevisionRef.current) return fresh
-      setEvents(fresh)
-      setEventsLoaded(true)
-      recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
-      return fresh
+      // A Realtime update can arrive while the HTTP snapshot is in flight.
+      // Retry instead of silently discarding that snapshot: the update may
+      // concern another event, leaving the just-voted event stale in the UI.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const revisionAtStart = eventRevisionRef.current
+        const fresh = await eventsAdapter.getEventsInBounds(-90, 90, -180, 180)
+        if (revisionAtStart !== eventRevisionRef.current) {
+          if (attempt < 2) continue
+          recordTestLog({ category: 'business', action: 'events_snapshot_deferred', details: { result: 'realtime_changed_during_snapshot' } })
+          return fresh
+        }
+        setEvents(fresh)
+        setEventsLoaded(true)
+        recordTestLog({ category: 'business', action: 'events_snapshot_refreshed', details: { count: fresh.length, result: reason } })
+        return fresh
+      }
+      return null
     } catch (e) {
       Sentry.captureException(e, { tags: { op: 'useMapEvents.refreshEvents', reason } })
       return null
