@@ -87,6 +87,14 @@ export function getInitData(): string {
   return getTelegramWebApp()?.initData ?? ''
 }
 
+/** Telegram ID from initDataUnsafe; intentionally used only by the Lab ID-only login. */
+export function getTelegramUserId(): number | null {
+  const user = getTelegramWebApp()?.initDataUnsafe?.user
+  if (!user || typeof user !== 'object') return null
+  const id = (user as Record<string, unknown>).id
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
 /**
  * Инициализация WebApp — вызывать один раз при старте приложения
  * (main.tsx). Вне Telegram — безопасный no-op.
