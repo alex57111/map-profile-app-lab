@@ -16,12 +16,10 @@ const STORAGE_KEY = 'map-profile-test-log-v1'
 const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
-const FLUSH_DELAY_MS = 1000
 let memoryEntries: TestLogEntry[] = []
 let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
-let flushTimer: ReturnType<typeof setTimeout> | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let retryAttempt = 0
 
@@ -29,7 +27,7 @@ const SAFE_DETAIL_KEYS = new Set([
   'accuracyM', 'fixAgeMs', 'timestampOrigin', 'eventCount', 'candidateCount', 'queueCount', 'alertRadiusM', 'nearest1Id', 'nearest1Type', 'nearest1DistanceM', 'nearest1NorthM', 'nearest1EastM', 'nearest2Id', 'nearest2Type', 'nearest2DistanceM', 'nearest2NorthM', 'nearest2EastM', 'nearest3Id', 'nearest3Type', 'nearest3DistanceM', 'nearest3NorthM', 'nearest3EastM', 'decision', 'reason', 'simulated', 'displayedEventId',
   'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType', 'result',
   'durationMs', 'distanceBand', 'target', 'count', 'status', 'source', 'eventId', 'vote', 'backendMode',
-  'errorType', 'errorCode', 'recoverable',
+  'errorType', 'errorCode', 'recoverable', 'reason', 'initDataLength', 'telegramPresent',
 ])
 
 function safeDetails(details?: TestLogInput['details']): TestLogInput['details'] {
@@ -96,17 +94,9 @@ function scheduleRetry(): void {
 }
 
 function scheduleFlush(): void {
-  if (pendingEntries.length >= BATCH_SIZE) {
-    if (flushTimer) clearTimeout(flushTimer)
-    flushTimer = undefined
-    void flushTestLog()
-    return
-  }
-  if (flushTimer) clearTimeout(flushTimer)
-  flushTimer = setTimeout(() => {
-    flushTimer = undefined
-    void flushTestLog()
-  }, FLUSH_DELAY_MS)
+  // Start the upload on the event that created the log. Events arriving
+  // during an in-flight request are drained by flushTestLog() afterwards.
+  void flushTestLog()
 }
 
 export function recordTestLog(input: TestLogInput): void {
@@ -131,8 +121,6 @@ export function recordTestLog(input: TestLogInput): void {
 export async function flushTestLog(): Promise<void> {
   const endpoint = getTransportEndpoint()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
-  if (flushTimer) clearTimeout(flushTimer)
-  flushTimer = undefined
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
@@ -168,9 +156,7 @@ export async function flushTestLog(): Promise<void> {
 export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
-  if (flushTimer) clearTimeout(flushTimer)
   if (retryTimer) clearTimeout(retryTimer)
-  flushTimer = undefined
   retryTimer = undefined
   retryAttempt = 0
   try {
@@ -250,6 +236,8 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
+  // Confirms browser → Worker → KV delivery even before the first user action.
+  recordTestLog({ category: 'app', action: 'session_start', screen: location.pathname })
   void flushTestLog()
 
   return () => {

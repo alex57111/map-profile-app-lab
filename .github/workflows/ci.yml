@@ -23,6 +23,31 @@ jobs:
       - run: npm run verify
       - run: node --check scripts/sync-test-logs.mjs
       - run: node --check cloudflare/test-logs-worker.mjs
+      - run: node --check scripts/build-lab.mjs
+      - run: node --check scripts/probe-test-logs.mjs
+      - name: Verify isolated Lab Pages environment
+        run: npm run verify:pages-env
+        env:
+          CF_PAGES: '1'
+          CF_PAGES_BRANCH: 'fix/gps-preview-logs'
+          VITE_STAGING: 'true'
+          VITE_USE_SUPABASE: 'true'
+          VITE_SUPABASE_URL: 'https://rozkposfqotsgkoqqabm.supabase.co'
+          VITE_SUPABASE_ANON_KEY: 'sb_publishable_ci_test_placeholder'
+          VITE_TEST_LOG_ENDPOINT: 'https://map-profile-test-logs.avan77333.workers.dev'
+      - name: Build isolated Lab preview
+        run: npm run build:lab
+        env:
+          CF_PAGES: '1'
+          CF_PAGES_BRANCH: 'fix/gps-preview-logs'
+          VITE_STAGING: 'true'
+          VITE_USE_SUPABASE: 'true'
+          VITE_SUPABASE_URL: 'https://rozkposfqotsgkoqqabm.supabase.co'
+          VITE_SUPABASE_ANON_KEY: 'sb_publishable_ci_test_placeholder'
+          VITE_TEST_LOG_ENDPOINT: 'https://map-profile-test-logs.avan77333.workers.dev'
+      - name: Probe Lab test-log Worker ingest
+        if: github.event_name == 'pull_request' && github.head_ref == 'fix/gps-preview-logs'
+        run: node scripts/probe-test-logs.mjs
 
   edge-functions:
     runs-on: ubuntu-latest

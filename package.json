@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
     "verify:pages-env": "node scripts/verify-pages-env.mjs",
-    "verify": "npm run typecheck && npm test && npm run build"
+    "verify": "npm run typecheck && npm test && npm run build",
+    "build:lab": "node scripts/build-lab.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.1",
