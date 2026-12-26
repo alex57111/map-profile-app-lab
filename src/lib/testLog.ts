@@ -16,12 +16,10 @@ const STORAGE_KEY = 'map-profile-test-log-v1'
 const PENDING_KEY = 'map-profile-test-log-pending-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
-const FLUSH_DELAY_MS = 1000
 let memoryEntries: TestLogEntry[] = []
 let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
-let flushTimer: ReturnType<typeof setTimeout> | undefined
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let retryAttempt = 0
 
@@ -96,17 +94,9 @@ function scheduleRetry(): void {
 }
 
 function scheduleFlush(): void {
-  if (pendingEntries.length >= BATCH_SIZE) {
-    if (flushTimer) clearTimeout(flushTimer)
-    flushTimer = undefined
-    void flushTestLog()
-    return
-  }
-  if (flushTimer) clearTimeout(flushTimer)
-  flushTimer = setTimeout(() => {
-    flushTimer = undefined
-    void flushTestLog()
-  }, FLUSH_DELAY_MS)
+  // Start the upload on the event that created the log. Events arriving
+  // during an in-flight request are drained by flushTestLog() afterwards.
+  void flushTestLog()
 }
 
 export function recordTestLog(input: TestLogInput): void {
@@ -131,8 +121,6 @@ export function recordTestLog(input: TestLogInput): void {
 export async function flushTestLog(): Promise<void> {
   const endpoint = getTransportEndpoint()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
-  if (flushTimer) clearTimeout(flushTimer)
-  flushTimer = undefined
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
@@ -168,9 +156,7 @@ export async function flushTestLog(): Promise<void> {
 export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
-  if (flushTimer) clearTimeout(flushTimer)
   if (retryTimer) clearTimeout(retryTimer)
-  flushTimer = undefined
   retryTimer = undefined
   retryAttempt = 0
   try {
