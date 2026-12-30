@@ -16,7 +16,7 @@ Object.defineProperty(globalThis, 'window', {
 })
 Object.defineProperty(globalThis, 'CustomEvent', {
   configurable: true,
-  value: class CustomEvent { constructor(public type: string) {} },
+  value: class CustomEvent { constructor(type: string) { this.type = type } },
 })
 // Prevent the asynchronous transport timer; this test targets synchronous sanitization only.
 ;(globalThis as any).setTimeout = () => 1
