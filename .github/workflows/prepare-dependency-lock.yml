@@ -1,0 +1,29 @@
+name: Prepare dependency lockfile (temporary)
+
+on:
+  pull_request:
+    branches: [work/v4.0-clone]
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/prepare-dependency-lock.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve patched dependency tree
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: v4-dependency-lockfile
+          path: package-lock.json
+          retention-days: 1
