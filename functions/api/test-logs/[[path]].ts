@@ -48,7 +48,7 @@ function sanitizeEntry(value: unknown): Record<string, unknown> | null {
     id: input.id,
     timestamp: new Date(input.timestamp).toISOString(),
     category: input.category,
-    action: input.action.replace(/[\\u0000-\\u001f\\u007f]/g, '').slice(0, 100),
+    action: input.action.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100),
   }
   if (typeof input.screen === 'string') {
     const screen = input.screen.split(/[?#]/, 1)[0].slice(0, 80)
