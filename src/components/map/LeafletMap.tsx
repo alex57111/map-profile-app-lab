@@ -108,7 +108,7 @@ interface Props {
   destination?: Coords | null
   selecting?: boolean
   onMapClick: (lat: number, lng: number) => void
-  onMapMove?: (center: Coords) => void
+  onMapMove?: (center: Coords, userInitiated?: boolean) => void
   onZoomChange?: (zoom: number) => void
   onEventClick: (event: RoadEvent) => void
   onRouteClick?: (route: Route) => void
@@ -211,9 +211,15 @@ export function LeafletMap({
       recordTestLog({ category: "map", action: "map_tap", screen: "map" })
       onMapClickRef.current(e.latlng.lat, e.latlng.lng)
     })
+    // A programmatic panTo/setView caused by GPS follow also emits moveend.
+    // Only a real user drag may suspend follow mode; all moves still update
+    // mapCenter so viewport-based event layers stay in sync.
+    let userDraggedMap = false
+    map.on("dragstart", () => { userDraggedMap = true })
     map.on("moveend", () => {
       const c = map.getCenter()
-      onMapMoveRef.current?.({ lat: c.lat, lng: c.lng })
+      onMapMoveRef.current?.({ lat: c.lat, lng: c.lng }, userDraggedMap)
+      userDraggedMap = false
     })
     map.on("zoomend", () => {
       recordTestLog({ category: "map", action: "map_zoom_changed", screen: "map", details: { zoom: map.getZoom(), source: autoZoom.isProgrammatic() ? "programmatic" : "user" } })
