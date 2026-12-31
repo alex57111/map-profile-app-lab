@@ -45,6 +45,5 @@
     "@isaacs/nonrecursive-glob-match": "1.1.14",
     "minimatch": "11.0.31",
     "tar": "8.2.3"
-  },
-  "_auditRefreshTrigger": "temporary"
+  }
 }
