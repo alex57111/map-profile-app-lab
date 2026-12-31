@@ -1,69 +1,42 @@
 import assert from 'node:assert/strict'
-import { GPSEngine } from '../src/engines/gps.ts'
-import { clearTestLog, getTestLog } from '../src/lib/testLog.ts'
+import { createGpsSourceFixDiagnostic } from '../src/engines/gpsDiagnostics.ts'
 
-const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-const watchers: Array<{ success: (position: unknown) => void; error: (error: unknown) => void; options: PositionOptions }> = []
+const now = 1_000_000
+const good = createGpsSourceFixDiagnostic({
+  source: 'browser-high', accuracy: 42, timestamp: now, timestampOrigin: 'provider',
+}, now)
+assert.equal(good.gpsQuality, 'good')
+assert.equal(good.accuracyM, 42)
+assert.equal(good.fixAgeMs, 0)
+assert.equal(good.timestampOrigin, 'provider')
 
-const fakeNavigator = {
-  geolocation: {
-    watchPosition: (
-      success: (position: unknown) => void,
-      error: (error: unknown) => void,
-      options: PositionOptions,
-    ) => {
-      watchers.push({ success, error, options })
-      return watchers.length
-    },
-    clearWatch: () => undefined,
-    getCurrentPosition: () => undefined,
-  },
-}
+const poor = createGpsSourceFixDiagnostic({
+  source: 'browser-coarse', accuracy: 120, timestamp: now - 2_000, timestampOrigin: 'provider',
+}, now)
+assert.equal(poor.gpsQuality, 'poor')
+assert.equal(poor.fixAgeMs, 2_000)
 
-Object.defineProperty(globalThis, 'navigator', { configurable: true, value: fakeNavigator })
-Object.defineProperty(globalThis, 'window', {
-  configurable: true,
-  value: {
-    Telegram: undefined,
-    location: { hostname: 'localhost', origin: 'http://localhost' },
-    dispatchEvent: () => true,
-  },
-})
+const weak = createGpsSourceFixDiagnostic({
+  source: 'browser-high', accuracy: 230, timestamp: now, timestampOrigin: 'provider',
+}, now)
+assert.equal(weak.gpsQuality, 'none', 'weak but valid fixes remain observable')
+assert.equal(weak.reason, undefined)
 
-const engine = new GPSEngine({ onPosition: () => undefined, onError: () => undefined })
+const coarse = createGpsSourceFixDiagnostic({
+  source: 'browser-coarse', accuracy: 7_000, timestamp: now, timestampOrigin: 'received',
+}, now)
+assert.equal(coarse.reason, 'accuracy_over_5km')
 
-try {
-  clearTestLog()
-  engine.start()
-  assert.equal(watchers.length, 2, 'both browser location watchers start')
+const stale = createGpsSourceFixDiagnostic({
+  source: 'browser-high', accuracy: 20, timestamp: now - 30_001, timestampOrigin: 'provider',
+}, now)
+assert.equal(stale.reason, 'stale_timestamp')
 
-  const now = Date.now()
-  watchers[1].success({
-    coords: {
-      latitude: 51.5,
-      longitude: -0.12,
-      accuracy: 230,
-      heading: null,
-      speed: null,
-    },
-    timestamp: now,
-  })
+const future = createGpsSourceFixDiagnostic({
+  source: 'browser-high', accuracy: 20, timestamp: now + 5_001, timestampOrigin: 'provider',
+}, now)
+assert.equal(future.reason, 'future_timestamp')
+assert.equal('latitude' in good, false, 'diagnostics do not contain coordinates')
+assert.equal('longitude' in good, false, 'diagnostics do not contain coordinates')
 
-  const fixLog = getTestLog().find((entry) => entry.action === 'gps_source_fix')
-  assert.ok(fixLog, 'a successful source fix is recorded')
-  assert.equal(fixLog?.details?.source, 'browser-high')
-  assert.equal(fixLog?.details?.accuracyM, 230)
-  assert.equal(fixLog?.details?.gpsQuality, 'none')
-  assert.equal(fixLog?.details?.timestampOrigin, 'provider')
-  assert.equal(fixLog?.details?.fixAgeMs, 0)
-  assert.equal(fixLog?.details?.latitude, undefined, 'coordinates are never written to diagnostics')
-  console.log('gpsEngineDiagnostics: 8 checks passed')
-} finally {
-  engine.stop()
-  clearTestLog()
-  if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator)
-  else Reflect.deleteProperty(globalThis, 'navigator')
-  if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
-  else Reflect.deleteProperty(globalThis, 'window')
-}
+console.log('gpsEngineDiagnostics: 11 checks passed')

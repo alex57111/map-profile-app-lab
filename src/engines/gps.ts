@@ -6,6 +6,7 @@ import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsS
 import { deriveGpsMotion } from './gpsMotion'
 import { GPS_ACCURACY_GOOD_M, isValidGpsAccuracy } from './gpsQuality'
 import { recordTestLog } from '../lib/testLog'
+import { createGpsSourceFixDiagnostic } from './gpsDiagnostics'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -302,24 +303,15 @@ export class GPSEngine {
     // indoor/network-assisted fixes observable without storing coordinates or
     // uploading every high-frequency browser callback.
     if (now - lastTelemetryAt >= 15_000) {
-      const reason = timestamp > now + 5_000
-        ? 'future_timestamp'
-        : fixAgeMs > 30_000
-          ? 'stale_timestamp'
-          : accuracy > COARSE_ACC_M
-            ? 'accuracy_over_5km'
-            : undefined
       recordTestLog({
         category: 'gps',
         action: 'gps_source_fix',
-        details: {
+        details: createGpsSourceFixDiagnostic({
           source,
-          accuracyM: Math.round(accuracy),
-          fixAgeMs: Math.max(0, fixAgeMs),
+          accuracy,
+          timestamp,
           timestampOrigin: fix.timestampOrigin,
-          gpsQuality: accuracy <= GOOD_ACC_M ? 'good' : accuracy <= 150 ? 'poor' : 'none',
-          ...(reason ? { reason } : {}),
-        },
+        }, now),
       })
       this.sourceTelemetryAt.set(source, now)
     }
