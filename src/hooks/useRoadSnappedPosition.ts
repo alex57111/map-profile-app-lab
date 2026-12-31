@@ -74,6 +74,7 @@ export function useRoadSnappedPosition(
     setMatch({ position, status: 'checking', distanceToRoadM: null })
     const timer = window.setTimeout(() => {
       requestRef.current = { lat: requestedPosition.lat, lng: requestedPosition.lng, at: Date.now() }
+      const lookupStartedAt = Date.now()
       void snapToRoad(
         { lat: requestedPosition.lat, lng: requestedPosition.lng },
         ROAD_MATCH_SEARCH_MAX_M,
@@ -81,7 +82,7 @@ export function useRoadSnappedPosition(
         if (generation !== generationRef.current) return
         if (!result) {
           recordTestLog({ category: 'gps', action: 'gps_road_match', screen: 'map', details: {
-            status: 'unavailable', accuracyM: Math.round(requestedPosition.accuracy), result: 'road_lookup_failed',
+            status: 'unavailable', accuracyM: Math.round(requestedPosition.accuracy), result: 'road_lookup_failed', durationMs: Date.now() - lookupStartedAt,
           } })
           setMatch({ position: requestedPosition, status: 'unavailable', distanceToRoadM: null })
           return
@@ -97,6 +98,7 @@ export function useRoadSnappedPosition(
         recordTestLog({ category: 'gps', action: 'gps_road_match', screen: 'map', details: {
           status, accuracyM: Math.round(requestedPosition.accuracy), distanceBand,
           result: confirmed ? 'road_confirmed' : status === 'off-road' ? 'outside_road_boundary' : 'gps_accuracy_uncertain',
+          durationMs: Date.now() - lookupStartedAt,
         } })
         setMatch({
           position: withinRoadBoundary

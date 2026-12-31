@@ -125,6 +125,7 @@ export class BrowserLocationSource implements LocationSource {
   private watchIds: number[] = []
   private running = false
   private denied = false
+  private probeInFlight = false
   private permissionStatus: PermissionStatus | null = null
   private generation = 0
   private onFix?: (fix: LocationFix) => void
@@ -213,34 +214,39 @@ export class BrowserLocationSource implements LocationSource {
 
   async probe(): Promise<void> {
     const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined
-    if (!this.running || !geo || this.denied) return
+    if (!this.running || !geo || this.denied || this.probeInFlight) return
+    this.probeInFlight = true
     const generation = this.generation
-    await new Promise<void>((resolve) => {
-      let settled = false
-      const finish = () => { if (!settled) { settled = true; resolve() } }
-      const timeout = setTimeout(finish, 5_000)
-      geo.getCurrentPosition(
-        (raw) => {
-          clearTimeout(timeout)
-          if (this.running && generation === this.generation) this.onFix?.(fromBrowser(raw, this.id))
-          finish()
-        },
-        (error) => {
-          clearTimeout(timeout)
-          if (!this.running || generation !== this.generation) { finish(); return }
-          const denied = error.code === error.PERMISSION_DENIED
-          this.denied = this.denied || denied
-          this.onError?.({
-            source: this.id,
-            message: error.message || 'Не удалось обновить Browser Geolocation',
-            code: error.code,
-            recoverable: !denied,
-          })
-          finish()
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 4_500 },
-      )
-    })
+    try {
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = () => { if (!settled) { settled = true; resolve() } }
+        const timeout = setTimeout(finish, 5_000)
+        geo.getCurrentPosition(
+          (raw) => {
+            clearTimeout(timeout)
+            if (this.running && generation === this.generation) this.onFix?.(fromBrowser(raw, this.id))
+            finish()
+          },
+          (error) => {
+            clearTimeout(timeout)
+            if (!this.running || generation !== this.generation) { finish(); return }
+            const denied = error.code === error.PERMISSION_DENIED
+            this.denied = this.denied || denied
+            this.onError?.({
+              source: this.id,
+              message: error.message || 'Не удалось обновить Browser Geolocation',
+              code: error.code,
+              recoverable: !denied,
+            })
+            finish()
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 4_500 },
+        )
+      })
+    } finally {
+      this.probeInFlight = false
+    }
   }
 
   stop(): void {
