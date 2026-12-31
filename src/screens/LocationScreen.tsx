@@ -69,7 +69,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
   // Road matching controls only the displayed arrow. A confirmed road match
   // is also required before road events are shown or proximity alerts run.
-  const roadMatch = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
+  const roadMatch = useRoadSnappedPosition(gps.position, gps.simulated)
   const mapDisplayPosition = roadMatch.position
   const roadConfirmed = gps.simulated || roadMatch.status === 'on-road'
   const gpsRef = useRef(gps)
