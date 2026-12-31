@@ -70,7 +70,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   // Road matching controls only the displayed arrow. A confirmed road match
   // is also required before road events are shown or proximity alerts run.
   const roadMatch = useRoadSnappedPosition(gps.position, gps.simulated)
-  const mapDisplayPosition = roadMatch.position
+  // Never place the own marker at an unconfirmed raw GNSS coordinate.
+  // LeafletMap retains the last confirmed road marker while position is null.
+  const mapDisplayPosition = gps.simulated || roadMatch.status === 'on-road' ? roadMatch.position : null
   const roadConfirmed = gps.simulated || roadMatch.status === 'on-road'
   const gpsRef = useRef(gps)
   gpsRef.current = gps
