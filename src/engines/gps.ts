@@ -6,6 +6,7 @@ import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsS
 import { deriveGpsMotion } from './gpsMotion'
 import { GPS_ACCURACY_GOOD_M, isValidGpsAccuracy } from './gpsQuality'
 import { recordTestLog } from '../lib/testLog'
+import { createGpsSourceFixDiagnostic } from './gpsDiagnostics'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -101,6 +102,7 @@ export class GPSEngine {
   private staleReported = false
   private inTelegram = false
   private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null; timestamp: number; timestampOrigin: 'provider' | 'received' }>>()
+  private sourceTelemetryAt = new Map<string, number>()
   private selectedSource: string | null = null
   private readonly opts: Required<GPSEngineOptions>
 
@@ -115,6 +117,7 @@ export class GPSEngine {
     this.inTelegram = isInsideTelegram()
     this.sourceLastFixAt.clear()
     this.sourceErrors.clear()
+    this.sourceTelemetryAt.clear()
     const sources = [
       ...(this.inTelegram ? [new TelegramLocationSource()] : []),
       ...(isNativeLocationRuntime() ? [new CapacitorLocationSource()] : []),
@@ -266,6 +269,7 @@ export class GPSEngine {
     this.sourceLastFixAt.clear()
     this.sourceErrors.clear()
     this.sourceErrorLoggedAt.clear()
+    this.sourceTelemetryAt.clear()
     this.sourceRestartAt.clear()
     this.kalman = null
     this.headingSmoother.reset()
@@ -293,7 +297,25 @@ export class GPSEngine {
     // Timestamp источника обязателен для отсечения устаревших cached fixes.
     const now = Date.now()
     const timestamp = Number.isFinite(fix.timestamp) && fix.timestamp > 0 ? fix.timestamp : now
-    if (timestamp > now + 5_000 || now - timestamp > 30_000) return
+    const fixAgeMs = now - timestamp
+    const lastTelemetryAt = this.sourceTelemetryAt.get(source) ?? 0
+    // Log one privacy-safe accuracy sample per provider every 15s. This makes
+    // indoor/network-assisted fixes observable without storing coordinates or
+    // uploading every high-frequency browser callback.
+    if (now - lastTelemetryAt >= 15_000) {
+      recordTestLog({
+        category: 'gps',
+        action: 'gps_source_fix',
+        details: { ...createGpsSourceFixDiagnostic({
+          source,
+          accuracy,
+          timestamp,
+          timestampOrigin: fix.timestampOrigin,
+        }, now) },
+      })
+      this.sourceTelemetryAt.set(source, now)
+    }
+    if (timestamp > now + 5_000 || fixAgeMs > 30_000) return
 
     // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
