@@ -39,6 +39,7 @@ import { useWakeLock } from "../hooks/useWakeLock"
 import { getTrackLocation, getKeepScreenOn, getZoomOffset } from "../lib/settings"
 import { autoZoom } from "../engines/autoZoom"
 import { canCreateManualEvent, gpsQuality } from "../engines/gpsQuality"
+import { getMapDisplayPosition } from "../engines/gpsDisplayPosition"
 import { useOsmCameras } from "../hooks/useOsmCameras"
 import { useOsmSpeedZones } from "../hooks/useOsmSpeedZones"
 import { LocationPermissionGate } from "../components/map/LocationPermissionGate"
@@ -67,12 +68,12 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
-  // Road matching controls only the displayed arrow. A confirmed road match
-  // is also required before road events are shown or proximity alerts run.
+  // Render the live GPS fix immediately. Road matching refines the marker
+  // asynchronously, but remains a separate gate for road events and alerts.
   const roadMatch = useRoadSnappedPosition(gps.position, gps.simulated)
-  // Never place the own marker at an unconfirmed raw GNSS coordinate.
-  // LeafletMap retains the last confirmed road marker while position is null.
-  const mapDisplayPosition = gps.simulated || roadMatch.status === 'on-road' ? roadMatch.position : null
+  const mapDisplayPosition = getMapDisplayPosition(
+    gps.position, roadMatch.position, roadMatch.status, gps.simulated,
+  )
   const roadConfirmed = gps.simulated || roadMatch.status === 'on-road'
   const gpsRef = useRef(gps)
   gpsRef.current = gps
@@ -119,7 +120,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     const previous = lastGpsLogRef.current
     if (!previous) {
       lastGpsLogRef.current = { lat: position.lat, lng: position.lng, at: position.timestamp }
-      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source ?? 'unknown', accuracyM: Math.round(position.accuracy) } })
+      recordTestLog({ category: 'gps', action: 'gps_first_fix', screen: 'map', details: { result: 'received', source: position.source ?? 'unknown', accuracyM: Math.round(position.accuracy), durationMs: gps.startedAt ? Math.max(0, position.timestamp - gps.startedAt) : null } })
       return
     }
     const toRad = (value: number) => value * Math.PI / 180
