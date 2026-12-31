@@ -101,6 +101,7 @@ export class GPSEngine {
   private staleReported = false
   private inTelegram = false
   private sourceCandidates = new Map<string, GpsSourceCandidate<{ latitude: number; longitude: number; accuracy: number; heading: number | null; speed: number | null; timestamp: number; timestampOrigin: 'provider' | 'received' }>>()
+  private sourceTelemetryAt = new Map<string, number>()
   private selectedSource: string | null = null
   private readonly opts: Required<GPSEngineOptions>
 
@@ -115,6 +116,7 @@ export class GPSEngine {
     this.inTelegram = isInsideTelegram()
     this.sourceLastFixAt.clear()
     this.sourceErrors.clear()
+    this.sourceTelemetryAt.clear()
     const sources = [
       ...(this.inTelegram ? [new TelegramLocationSource()] : []),
       ...(isNativeLocationRuntime() ? [new CapacitorLocationSource()] : []),
@@ -266,6 +268,7 @@ export class GPSEngine {
     this.sourceLastFixAt.clear()
     this.sourceErrors.clear()
     this.sourceErrorLoggedAt.clear()
+    this.sourceTelemetryAt.clear()
     this.sourceRestartAt.clear()
     this.kalman = null
     this.headingSmoother.reset()
@@ -293,7 +296,34 @@ export class GPSEngine {
     // Timestamp источника обязателен для отсечения устаревших cached fixes.
     const now = Date.now()
     const timestamp = Number.isFinite(fix.timestamp) && fix.timestamp > 0 ? fix.timestamp : now
-    if (timestamp > now + 5_000 || now - timestamp > 30_000) return
+    const fixAgeMs = now - timestamp
+    const lastTelemetryAt = this.sourceTelemetryAt.get(source) ?? 0
+    // Log one privacy-safe accuracy sample per provider every 15s. This makes
+    // indoor/network-assisted fixes observable without storing coordinates or
+    // uploading every high-frequency browser callback.
+    if (now - lastTelemetryAt >= 15_000) {
+      const reason = timestamp > now + 5_000
+        ? 'future_timestamp'
+        : fixAgeMs > 30_000
+          ? 'stale_timestamp'
+          : accuracy > COARSE_ACC_M
+            ? 'accuracy_over_5km'
+            : undefined
+      recordTestLog({
+        category: 'gps',
+        action: 'gps_source_fix',
+        details: {
+          source,
+          accuracyM: Math.round(accuracy),
+          fixAgeMs: Math.max(0, fixAgeMs),
+          timestampOrigin: fix.timestampOrigin,
+          gpsQuality: accuracy <= GOOD_ACC_M ? 'good' : accuracy <= 150 ? 'poor' : 'none',
+          ...(reason ? { reason } : {}),
+        },
+      })
+      this.sourceTelemetryAt.set(source, now)
+    }
+    if (timestamp > now + 5_000 || fixAgeMs > 30_000) return
 
     // Координаты хуже 5 км не участвуют ни в арбитраже, ни в watchdog.
     if (accuracy > COARSE_ACC_M) return
