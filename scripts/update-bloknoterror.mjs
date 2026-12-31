@@ -1,4 +1,4 @@
-// Дёргает Sentry REST API (unresolved + недавно resolved issues) и
+// Legacy optional archive: Дёргает Sentry REST API (unresolved + недавно resolved issues) и
 // переписывает BLOKNOTERROR.md в корне репозитория.
 // Запускается ТОЛЬКО из .github/workflows/error-log.yml — кодер этот файл
 // руками не редактирует (см. BLOKNOTERROR.md ТЗ, раздел 4.3 и раздел 5).
