@@ -1,7 +1,8 @@
 name: Prepare dependency lockfile (temporary)
 
 on:
-  pull_request:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
     branches: [work/v4.0-clone]
     paths:
       - package.json
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   prepare:
+    if: github.event.pull_request.head.ref == 'fix/v4.0-dependency-audit' && github.event.pull_request.head.repo.full_name == 'alex57111/map-profile-app-lab'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
