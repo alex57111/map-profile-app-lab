@@ -10,7 +10,7 @@ const MAX_REQUESTS_PER_HOUR = 3600
 const RATE_WINDOW_MS = 60 * 60 * 1000
 const rateBuckets = new Map()
 let lastReportDispatchAt = 0
-// Keep report/list operations below the Workers KV Free daily list quota.
+// Keep report/list operations below the Workers KV Free daily list quota (1,000/day).
 const REPORT_DISPATCH_COOLDOWN_MS = 90_000
 
 function isAllowedOrigin(origin) {
