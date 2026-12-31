@@ -21,6 +21,7 @@ let pendingEntries: TestLogEntry[] = []
 let nextId = 1
 let flushInProgress = false
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+let flushTimer: ReturnType<typeof setTimeout> | undefined
 let retryAttempt = 0
 
 const SAFE_DETAIL_KEYS = new Set([
@@ -71,11 +72,13 @@ export function getPendingTestLogCount(): number {
 }
 
 function getTransportEndpoint(): string {
-  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
-  if (configured) return configured
+  // Lab Preview uses its same-origin Pages Function so diagnostics do not
+  // depend on the separate KV-backed Worker or its daily write quota.
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')) {
     return `${window.location.origin}/api/test-logs`
   }
+  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (configured) return configured
   return ''
 }
 
@@ -94,9 +97,19 @@ function scheduleRetry(): void {
 }
 
 function scheduleFlush(): void {
-  // Start the upload on the event that created the log. Events arriving
-  // during an in-flight request are drained by flushTestLog() afterwards.
-  void flushTestLog()
+  // Coalesce nearby diagnostics into one request instead of uploading every
+  // UI/GPS event separately. Full batches are sent immediately.
+  if (pendingEntries.length >= BATCH_SIZE) {
+    if (flushTimer) clearTimeout(flushTimer)
+    flushTimer = undefined
+    void flushTestLog()
+    return
+  }
+  if (flushTimer) return
+  flushTimer = setTimeout(() => {
+    flushTimer = undefined
+    void flushTestLog()
+  }, 350)
 }
 
 export function recordTestLog(input: TestLogInput): void {
@@ -121,6 +134,8 @@ export function recordTestLog(input: TestLogInput): void {
 export async function flushTestLog(): Promise<void> {
   const endpoint = getTransportEndpoint()
   if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
+  if (flushTimer) clearTimeout(flushTimer)
+  flushTimer = undefined
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
@@ -147,7 +162,7 @@ export async function flushTestLog(): Promise<void> {
   } finally {
     flushInProgress = false
     if (pendingEntries.length > 0) {
-      if (uploaded) void flushTestLog()
+      if (uploaded) scheduleFlush()
       else scheduleRetry()
     }
   }
@@ -157,7 +172,9 @@ export function clearTestLog(): void {
   memoryEntries = []
   pendingEntries = []
   if (retryTimer) clearTimeout(retryTimer)
+  if (flushTimer) clearTimeout(flushTimer)
   retryTimer = undefined
+  flushTimer = undefined
   retryAttempt = 0
   try {
     localStorage.removeItem(STORAGE_KEY)
