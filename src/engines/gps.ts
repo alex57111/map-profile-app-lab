@@ -306,12 +306,12 @@ export class GPSEngine {
       recordTestLog({
         category: 'gps',
         action: 'gps_source_fix',
-        details: createGpsSourceFixDiagnostic({
+        details: { ...createGpsSourceFixDiagnostic({
           source,
           accuracy,
           timestamp,
           timestampOrigin: fix.timestampOrigin,
-        }, now),
+        }, now) },
       })
       this.sourceTelemetryAt.set(source, now)
     }
