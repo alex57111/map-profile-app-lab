@@ -340,9 +340,12 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     setAutoCenter(false)
   }, [selectedEvent, selecting, authStatus])
 
-  const handleMapMove = useCallback((center: Coords) => {
+  const handleMapMove = useCallback((center: Coords, userInitiated = true) => {
     mapCenterRef.current = center
     setMapCenter(center)
+    // Programmatic GPS-follow movement updates the visible map area, but must
+    // never disable GPS follow. Only a deliberate user pan suspends it.
+    if (!userInitiated) return
     setAutoCenter(false)
     if (gps.simulated) gps.setSimulationPosition(center)
   }, [gps.simulated, gps.setSimulationPosition])
