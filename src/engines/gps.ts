@@ -5,6 +5,7 @@ import { CapacitorLocationSource, isNativeLocationRuntime } from './nativeLocati
 import { hasFreshGpsFix, selectGpsSource, type GpsSourceCandidate } from './gpsSourceArbitration'
 import { deriveGpsMotion } from './gpsMotion'
 import { GPS_ACCURACY_GOOD_M, isValidGpsAccuracy } from './gpsQuality'
+import { recordTestLog } from '../lib/testLog'
 
 export type GPSCallback = (pos: GPSPosition) => void
 export type GPSErrorCallback = (status: GPSStatus, msg: string, code?: number) => void
@@ -177,6 +178,14 @@ export class GPSEngine {
     if (idle > STALE_AFTER_MS && !this.staleReported) {
       this.staleReported = true
       this.opts.onError('lost', 'Нет свежих координат от доступных источников')
+      // Telegram polling continues independently every 2 s. Probe Browser and
+      // Native immediately when the combined stream is stale instead of
+      // waiting for the next periodic probe window.
+      recordTestLog({ category: 'gps', action: 'gps_recovery_search_started', details: {
+        reason: 'stale_fix', target: 'browser_native',
+      } })
+      void this.sourceManager?.probeBrowser()
+      void this.sourceManager?.probeNative()
     }
 
     // Каждый источник проверяется независимо: активный Telegram не должен
