@@ -30,6 +30,7 @@ import { loadLastFix } from "../lib/lastFix"
 import { useEventsAhead } from "../hooks/useEventsAhead"
 import { useProximityAlerts } from "../hooks/useProximityAlerts"
 import { useRoadSnappedPosition } from "../hooks/useRoadSnappedPosition"
+import { haversineMetres } from "../engines/haversine"
 import { ProximityToast } from "../components/map/ProximityToast"
 import { useSpeedLimit } from "../hooks/useSpeedLimit"
 import { useRoute, type Route } from "../hooks/useRoute"
@@ -66,9 +67,11 @@ interface LocationScreenProps {
 
 export function LocationScreen({ authStatus }: LocationScreenProps) {
   const gps = useGPS()
-  // Road matching is display-only. GPS TEST keeps its exact simulated coordinate;
-  // all proximity, speed, presence and route calculations use the raw GPS fix.
-  const mapDisplayPosition = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
+  // Road matching controls only the displayed arrow. A confirmed road match
+  // is also required before road events are shown or proximity alerts run.
+  const roadMatch = useRoadSnappedPosition(gps.position ?? gps.estimatedPosition ?? null, gps.simulated)
+  const mapDisplayPosition = roadMatch.position
+  const roadConfirmed = gps.simulated || roadMatch.status === 'on-road'
   const gpsRef = useRef(gps)
   gpsRef.current = gps
   const authStatusRef = useRef(authStatus)
@@ -222,30 +225,37 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])
-  // Оповещения о событиях (заход 37). Основной — новый модуль
-  // useProximityAlerts (срабатывание по пересечению радиуса). Старый
-  // useEventsAhead остаётся подключённым, но получает пустой список событий,
-  // пока новый здоров — иначе дублировались бы звук/вибро. Если новый упал
-  // (proximity.failed), старому возвращаются события, и он работает как раньше.
-  // Proximity checks use the newest raw accepted fix, not the debounced
-  // road-snapped display marker. The latter can lag behind by several metres
-  // while its map-matching request is throttled; that lag can suppress a 20m alert.
-  // GPS TEST and real GPS therefore use the same authoritative position stream.
-  const proximityPosition = gps.position
-  const proximity = useProximityAlerts(proximityPosition, combinedEvents, gps.simulated, eventsLoaded)
-  const legacy = useEventsAhead(proximityPosition, proximity.failed ? combinedEvents : NO_EVENTS)
+  // Road-event visibility and alerts are limited to a 5 km radius from the
+  // real GPS fix. GPS TEST bypasses road matching but keeps the same radius.
+  const eventsWithin5Km = useMemo(() => {
+    if (!roadConfirmed || !gps.position) return NO_EVENTS
+    return combinedEvents.filter((event) =>
+      haversineMetres(gps.position!.lat, gps.position!.lng, event.lat, event.lng) <= 5_000)
+  }, [roadConfirmed, gps.position?.lat, gps.position?.lng, combinedEvents])
+  const proximityPosition = roadConfirmed ? gps.position : null
+  const proximity = useProximityAlerts(proximityPosition, eventsWithin5Km, gps.simulated, eventsLoaded && roadConfirmed)
+  const legacy = useEventsAhead(proximityPosition, proximity.failed ? eventsWithin5Km : NO_EVENTS)
   const alerts = proximity.failed ? legacy.alerts : proximity.alerts
   const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
   const speedLimit = useSpeedLimit(gps.position)
-  const osmCameras = useOsmCameras(mapCenter)
-  // Счётчики событий по типам в радиусе 50 км от позиции (плашка MapHUD, заход 45).
-  const eventCounts = useNearbyEventCounts(gps.position, events, osmCameras)
+  const allOsmCameras = useOsmCameras(mapCenter)
+  const osmCameras = useMemo(() => {
+    if (!roadConfirmed || !gps.position) return []
+    return allOsmCameras.filter((camera) =>
+      haversineMetres(gps.position!.lat, gps.position!.lng, camera.lat, camera.lng) <= 5_000)
+  }, [roadConfirmed, gps.position?.lat, gps.position?.lng, allOsmCameras])
+  const eventCounts = useNearbyEventCounts(
+    roadConfirmed ? gps.position : null,
+    events,
+    osmCameras,
+    5_000,
+  )
   const {
     routes, activeRoute, loading: routeLoading, selecting,
     buildRoute, selectRoute, clearRoute, checkDeviation, updateProgress,
   } = useRoute()
 
-  useAverageSpeedZone(gps.position, combinedEvents)
+  useAverageSpeedZone(roadConfirmed ? gps.position : null, eventsWithin5Km)
   // Не гасить экран, пока открыта Карта (заход 35) — управляется переключателем
   // "Не выключать экран" в Профиле (по умолчанию вкл). Раньше держался только
   // при построенном маршруте.
@@ -563,7 +573,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         gpsQuality={currentGpsQuality}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
-        events={combinedEvents}
+        events={eventsWithin5Km}
         onlineUsers={onlineUsers}
         osmCameras={osmCameras}
         autoCenter={autoCenter}
@@ -605,6 +615,29 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
       */}
 
       <LocationAccessBanner />
+
+      {!gps.simulated && roadMatch.status === 'off-road' && (
+        <div role="status" style={{
+          position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)",
+          zIndex: 900, maxWidth: "calc(100% - 32px)", padding: "10px 16px",
+          borderRadius: 12, background: "rgba(153, 27, 27, 0.96)", color: "#fff",
+          fontSize: 13, fontWeight: 700, textAlign: "center",
+          boxShadow: "0 3px 12px rgba(0,0,0,0.3)", pointerEvents: "none",
+        }}>
+          Вы удалились от дороги — показ событий недоступен
+        </div>
+      )}
+      {!gps.simulated && roadMatch.status === 'unavailable' && gps.position && (
+        <div role="status" style={{
+          position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)",
+          zIndex: 900, maxWidth: "calc(100% - 32px)", padding: "10px 16px",
+          borderRadius: 12, background: "rgba(120, 53, 15, 0.96)", color: "#fff",
+          fontSize: 13, fontWeight: 700, textAlign: "center",
+          boxShadow: "0 3px 12px rgba(0,0,0,0.3)", pointerEvents: "none",
+        }}>
+          Не удалось подтвердить положение на дороге — показ событий временно недоступен
+        </div>
+      )}
 
       {homePromptOpen && <HomeScreenGate onAllow={handleHomeAllow} onDeny={handleHomeDeny} />}
 
