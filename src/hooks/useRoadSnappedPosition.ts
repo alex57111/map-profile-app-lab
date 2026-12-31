@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { GPSPosition } from '../types/geo'
 import { snapToRoad } from '../lib/roadSnap'
 import { haversineMetres } from '../engines/haversine'
+import { recordTestLog } from '../lib/testLog'
 
 const MIN_REQUEST_INTERVAL_MS = 2_500
 const MIN_REQUEST_MOVEMENT_M = 12
 const ROAD_MATCH_SEARCH_MAX_M = 1_000
+const MAX_SNAP_ACCURACY_M = 100
 export const MAX_DISTANCE_FROM_ROAD_M = 50
 
 export type RoadMatchStatus = 'checking' | 'on-road' | 'off-road' | 'unavailable'
@@ -43,10 +45,11 @@ export function useRoadSnappedPosition(
       requestRef.current = null
       return
     }
-    // A poor fix cannot reliably decide whether the user is more than 50 m
-    // from a road. Keep the true position visible, but do not enable events.
-    if (!Number.isFinite(position.accuracy) || position.accuracy > MAX_DISTANCE_FROM_ROAD_M) {
+    // A fix up to 100 m may still be snapped for display, but only a fix
+    // accurate to 50 m or better can confirm road membership and enable events.
+    if (!Number.isFinite(position.accuracy) || position.accuracy > MAX_SNAP_ACCURACY_M) {
       generationRef.current += 1
+      requestRef.current = null
       setMatch({ position, status: 'unavailable', distanceToRoadM: null })
       return
     }
@@ -76,15 +79,29 @@ export function useRoadSnappedPosition(
       ).then((result) => {
         if (generation !== generationRef.current) return
         if (!result) {
+          recordTestLog({ category: 'gps', action: 'gps_road_match', screen: 'map', details: {
+            status: 'unavailable', accuracyM: Math.round(requestedPosition.accuracy), result: 'road_lookup_failed',
+          } })
           setMatch({ position: requestedPosition, status: 'unavailable', distanceToRoadM: null })
           return
         }
-        const onRoad = result.distanceM <= MAX_DISTANCE_FROM_ROAD_M
+        const withinRoadBoundary = result.distanceM <= MAX_DISTANCE_FROM_ROAD_M
+        // Snap the arrow when the road match itself is close. But uncertain
+        // GNSS accuracy must never unlock event display or proximity alerts.
+        const confirmed = withinRoadBoundary && requestedPosition.accuracy <= MAX_DISTANCE_FROM_ROAD_M
+        const status: RoadMatchStatus = confirmed ? 'on-road'
+          : withinRoadBoundary ? 'unavailable' : requestedPosition.accuracy <= MAX_DISTANCE_FROM_ROAD_M ? 'off-road' : 'unavailable'
+        const distanceBand = result.distanceM <= 50 ? 'under_50m'
+          : result.distanceM <= 200 ? '50_200m' : 'over_200m'
+        recordTestLog({ category: 'gps', action: 'gps_road_match', screen: 'map', details: {
+          status, accuracyM: Math.round(requestedPosition.accuracy), distanceBand,
+          result: confirmed ? 'road_confirmed' : status === 'off-road' ? 'outside_road_boundary' : 'gps_accuracy_uncertain',
+        } })
         setMatch({
-          position: onRoad
+          position: withinRoadBoundary
             ? { ...requestedPosition, lat: result.lat, lng: result.lng }
             : requestedPosition,
-          status: onRoad ? 'on-road' : 'off-road',
+          status,
           distanceToRoadM: result.distanceM,
         })
       })
