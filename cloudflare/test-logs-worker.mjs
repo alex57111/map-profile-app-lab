@@ -9,8 +9,9 @@ const MAX_LIST_PAGES = 10
 const MAX_REQUESTS_PER_HOUR = 3600
 const RATE_WINDOW_MS = 60 * 60 * 1000
 const rateBuckets = new Map()
-const REPORT_DISPATCH_KEY = 'dispatch:report'
-const REPORT_DISPATCH_COOLDOWN_SECONDS = 5
+let lastReportDispatchAt = 0
+// Keep report/list operations below the Workers KV Free daily list quota (1,000/day).
+const REPORT_DISPATCH_COOLDOWN_MS = 90_000
 
 function isAllowedOrigin(origin) {
   if (origin === ALLOWED_ORIGIN) return true
@@ -101,11 +102,9 @@ async function rateLimit(request) {
 
 async function dispatchReport(env) {
   if (!env.GITHUB_DISPATCH_TOKEN) return false
-  const recent = await env.TEST_LOGS.get(REPORT_DISPATCH_KEY)
-  if (recent) return false
-  await env.TEST_LOGS.put(REPORT_DISPATCH_KEY, new Date().toISOString(), {
-    expirationTtl: REPORT_DISPATCH_COOLDOWN_SECONDS,
-  })
+  const now = Date.now()
+  if (now - lastReportDispatchAt < REPORT_DISPATCH_COOLDOWN_MS) return false
+  lastReportDispatchAt = now
 
   try {
     const response = await fetch(
@@ -126,29 +125,6 @@ async function dispatchReport(env) {
   } catch {
     return false
   }
-}
-
-async function pruneLogStorage(env) {
-  const keys = []; let cursor
-  for (let page = 0; page < 100; page += 1) {
-    const result = await env.TEST_LOGS.list({ prefix: LOG_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) })
-    keys.push(...result.keys); cursor = result.list_complete ? undefined : result.cursor
-    if (!cursor) break
-  }
-  const sized = await Promise.all(keys.map(async (item) => {
-    let byteLength = Number(item.metadata?.byteLength)
-    if (!Number.isFinite(byteLength) || byteLength < 0) {
-      const value = await env.TEST_LOGS.get(item.name)
-      byteLength = value ? new TextEncoder().encode(value).byteLength : 0
-    }
-    return { name: item.name, byteLength }
-  }))
-  let total = sized.reduce((sum, item) => sum + item.byteLength, 0)
-  sized.sort((a, b) => a.name.localeCompare(b.name))
-  const evict = []
-  for (const item of sized) { if (total <= MAX_LOG_BYTES) break; total -= item.byteLength; evict.push(item.name) }
-  if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
-  return { retainedBytes: total, evictedEntries: evict.length }
 }
 
 async function ingest(request, env, ctx) {
@@ -178,33 +154,49 @@ async function ingest(request, env, ctx) {
   if (entries.some((entry) => entry === null)) return json({ error: 'invalid_entry' }, 400, origin)
 
   const receivedAt = new Date().toISOString()
-  await Promise.all(entries.map((entry) => {
-    const sortableTime = entry.timestamp.replace(/[^0-9]/g, '').padEnd(17, '0')
-    const key = `${LOG_PREFIX}${sortableTime}:${crypto.randomUUID()}`
-    const value = JSON.stringify({ ...entry, receivedAt })
-    return env.TEST_LOGS.put(key, value, { expirationTtl: LOG_TTL_SECONDS, metadata: { byteLength: new TextEncoder().encode(value).byteLength } })
-  }))
+  const latestTimestamp = entries.reduce((latest, entry) => entry.timestamp > latest ? entry.timestamp : latest, entries[0].timestamp)
+  const sortableTime = latestTimestamp.replace(/[^0-9]/g, '').padEnd(17, '0')
+  const key = `${LOG_PREFIX}${sortableTime}:${crypto.randomUUID()}`
+  const value = JSON.stringify(entries.map((entry) => ({ ...entry, receivedAt })))
+  await env.TEST_LOGS.put(key, value, {
+    expirationTtl: LOG_TTL_SECONDS,
+    metadata: { byteLength: new TextEncoder().encode(value).byteLength },
+  })
 
-  const retention = await pruneLogStorage(env)
   ctx.waitUntil(dispatchReport(env))
-  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention: { maxBytes: MAX_LOG_BYTES, ...retention } }, 202, origin)
+  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention: { maxBytes: MAX_LOG_BYTES } }, 202, origin)
 }
 
 async function readReport(env) {
-  const names = []
+  const keys = []
   let cursor
   for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
     const result = await env.TEST_LOGS.list({ prefix: LOG_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) })
-    names.push(...result.keys.map((item) => item.name))
+    keys.push(...result.keys)
     cursor = result.list_complete ? undefined : result.cursor
     if (!cursor) break
   }
 
-  const latestNames = names.sort().slice(-MAX_REPORT_ENTRIES)
+  // Enforce the existing 500 KiB retention cap during report sync, not on every ingest.
+  // All current records include byteLength metadata; unknown legacy sizes are treated as zero.
+  let retainedBytes = keys.reduce((sum, item) => sum + Math.max(0, Number(item.metadata?.byteLength) || 0), 0)
+  const evict = []
+  for (const item of keys.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (retainedBytes <= MAX_LOG_BYTES) break
+    retainedBytes -= Math.max(0, Number(item.metadata?.byteLength) || 0)
+    evict.push(item.name)
+  }
+  if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
+
+  const evicted = new Set(evict)
+  const latestNames = keys.filter((item) => !evicted.has(item.name)).sort((a, b) => a.name.localeCompare(b.name)).slice(-MAX_REPORT_ENTRIES).map((item) => item.name)
   const values = await Promise.all(latestNames.map((key) => env.TEST_LOGS.get(key)))
-  const entries = values.filter(Boolean).map((value) => {
-    try { return JSON.parse(value) } catch { return null }
-  }).filter(Boolean).sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-MAX_REPORT_ENTRIES)
+  const entries = values.filter(Boolean).flatMap((value) => {
+    try {
+      const parsed = JSON.parse(value)
+      return Array.isArray(parsed) ? parsed : [parsed] // support existing one-entry KV records
+    } catch { return [] }
+  }).filter((entry) => entry && typeof entry.timestamp === 'string').sort((a, b) => a.timestamp.localeCompare(b.timestamp)).slice(-MAX_REPORT_ENTRIES)
 
   return {
     schemaVersion: 1,
