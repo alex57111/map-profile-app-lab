@@ -16,8 +16,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Dependency security audit
-        run: npm audit --audit-level=low
       # verify = tsc --noEmit + тесты + vite build (build типы НЕ проверяет — поэтому tsc внутри verify).
       # Единая команда: локально, у агента и в CI проверяется одно и то же.
       - run: npm run verify
@@ -48,6 +46,10 @@ jobs:
       - name: Probe Lab test-log Worker ingest
         if: github.event_name == 'pull_request' && github.head_ref == 'fix/gps-preview-logs'
         run: node scripts/probe-test-logs.mjs
+
+      # Keep the security gate blocking, but run regression/build checks first so an audit finding does not hide their results.
+      - name: Dependency security audit
+        run: npm audit --audit-level=low
 
   edge-functions:
     runs-on: ubuntu-latest
