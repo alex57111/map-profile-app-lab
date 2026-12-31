@@ -52,4 +52,4 @@ try {
   console.log = originalLog
 }
 
-console.log('testLogProxy: 8 assertions passed')
+console.log('testLogProxy: 11 assertions passed')
