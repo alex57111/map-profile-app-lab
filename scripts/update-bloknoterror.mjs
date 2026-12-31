@@ -8,11 +8,11 @@ import { writeFileSync } from 'node:fs'
 const { SENTRY_API_TOKEN, SENTRY_ORG, SENTRY_PROJECT } = process.env
 
 if (!SENTRY_API_TOKEN || !SENTRY_ORG || !SENTRY_PROJECT) {
-  console.error(
-    '[update-bloknoterror] SENTRY_API_TOKEN/SENTRY_ORG/SENTRY_PROJECT не заданы в GitHub Secrets. ' +
-    'Добавь их в Settings → Secrets and variables → Actions репозитория и перезапусти workflow.'
+  console.warn(
+    '[update-bloknoterror] Пропуск: Sentry secrets не настроены. ' +
+    'Sentry-отчёт не обновлён; staging test logs продолжают поступать через Cloudflare Worker.'
   )
-  process.exit(1)
+  process.exit(0)
 }
 
 const BASE = `https://sentry.io/api/0/projects/${SENTRY_ORG}/${SENTRY_PROJECT}/issues/`
