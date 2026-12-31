@@ -59,7 +59,8 @@ export function useRoadSnappedPosition(
     if (previous) {
       const moved = haversineMetres(previous.lat, previous.lng, position.lat, position.lng)
       if (now - previous.at < MIN_REQUEST_INTERVAL_MS || moved < MIN_REQUEST_MOVEMENT_M) {
-        setMatch((current) => current.status === 'on-road' && current.position
+        setMatch((current) => current.position && current.distanceToRoadM !== null &&
+          current.distanceToRoadM <= MAX_DISTANCE_FROM_ROAD_M
           ? { ...current, position: { ...position, lat: current.position.lat, lng: current.position.lng } }
           : current.status === 'off-road'
             ? { ...current, position }
