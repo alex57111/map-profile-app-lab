@@ -500,14 +500,17 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
     if (gps.position) {
-      // Зум как в навигаторе (заход 38): по текущей скорости + смещение пользователя.
+      // The visible arrow may be road-snapped by up to 50 m. Recenter on the
+      // exact position rendered by LeafletMap, not the unsnapped raw GPS fix.
+      // Raw GPS remains authoritative for speed and all non-display logic.
+      const target = mapDisplayPosition ?? gps.position
       autoZoom.reset(gps.position.speed * 3.6)
-      const z = clampZoom(autoZoom.targetZoom(map.getSize().x, gps.position.lat) + getZoomOffset())
+      const z = clampZoom(autoZoom.targetZoom(map.getSize().x, target.lat) + getZoomOffset())
       autoZoom.markProgrammatic()
-      map.setView([gps.position.lat, gps.position.lng], z, { animate: true, duration: 0.6 })
+      map.setView([target.lat, target.lng], z, { animate: true, duration: 0.6 })
     }
     setAutoCenter(!gps.simulated)
-  }, [gps.position, gps.simulated])
+  }, [gps.position, gps.simulated, mapDisplayPosition])
 
   // Авто-возврат камеры на позицию — как в навигаторе (заход 31,
   // AGENT_LOG.md): если пользователь увёл карту вручную (autoCenter стал
