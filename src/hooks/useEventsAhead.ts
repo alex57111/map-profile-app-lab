@@ -14,6 +14,7 @@ function alertDistanceM(speedKmh: number): number {
 const MIN_AHEAD_SPEED_MPS = 1.5
 const AHEAD_FOV_DEG = 35
 const NEAR_ALERT_RADIUS_M = 20
+const MAX_FIX_AGE_MS = 15_000
 
 export interface EventAlert { event: RoadEvent; distanceM: number }
 
@@ -38,7 +39,10 @@ export function useEventsAhead(
     // A weak or temporarily lost fix pauses detection. It must not clear an
     // alert that is waiting for an explicit vote.
     if (!position || !Number.isFinite(position.accuracy) || position.accuracy > 50 ||
-        !Number.isFinite(position.lat) || !Number.isFinite(position.lng)) return
+        !Number.isFinite(position.lat) || !Number.isFinite(position.lng) ||
+        !Number.isFinite(position.timestamp)) return
+    const fixAgeMs = Date.now() - position.timestamp
+    if (fixAgeMs < -5_000 || fixAgeMs > MAX_FIX_AGE_MS) return
 
     try {
       const speedMps = Number.isFinite(position.speed) ? Math.max(0, position.speed) : 0
@@ -89,7 +93,7 @@ export function useEventsAhead(
     } catch (error) {
       Sentry.captureException(error, { tags: { op: "useEventsAhead.detectAlerts" } })
     }
-  }, [position?.lat, position?.lng, position?.heading, position?.speed, position?.accuracy, events])
+  }, [position?.lat, position?.lng, position?.heading, position?.speed, position?.accuracy, position?.timestamp, events])
 
   // A completed authoritative snapshot removes deleted/expired events from
   // the pending queue. A temporary GPS loss does not count as an empty snapshot.
