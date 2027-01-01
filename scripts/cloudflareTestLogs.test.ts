@@ -7,14 +7,18 @@ function createKv() {
   const metadata = new Map()
   let getCalls = 0
   let deleteCalls = 0
+  let listCalls = 0
+  let lastPutOptions = null
   return {
     async get(key) { getCalls += 1; return values.get(key) ?? null },
     async put(key, value, options = {}) {
       values.set(key, value)
+      lastPutOptions = options
       if (options.metadata) metadata.set(key, options.metadata)
     },
     async delete(key) { deleteCalls += 1; values.delete(key); metadata.delete(key) },
     async list({ prefix = '', limit = 1000, cursor } = {}) {
+      listCalls += 1
       const keys = [...values.keys()].filter((key) => key.startsWith(prefix)).sort()
       const start = cursor ? Number(cursor) : 0
       const page = keys.slice(start, start + limit)
@@ -28,6 +32,8 @@ function createKv() {
     seed(key, value, meta) { values.set(key, value); if (meta) metadata.set(key, meta) },
     getCalls() { return getCalls },
     deleteCalls() { return deleteCalls },
+    listCalls() { return listCalls },
+    lastPutOptions() { return lastPutOptions },
     size() { return values.size },
   }
 }
@@ -74,7 +80,7 @@ test('ingest accepts a valid batch from the staging origin and filters unknown f
   assert.equal(report.entries[0].details.privateValue, undefined)
 })
 
-test('pruning legacy KV entries does not fan out one get request per key', async () => {
+test('ingest uses per-record TTL and never lists or deletes KV keys', async () => {
   const bindings = env()
   const kv = bindings.TEST_LOGS
   for (let index = 0; index < 1200; index += 1) {
@@ -90,30 +96,12 @@ test('pruning legacy KV entries does not fan out one get request per key', async
   assert.equal(response.status, 202)
   const body = await response.json()
   assert.equal(body.accepted, 1)
-  assert.equal(body.retention.unknownLegacyEntries, 1200)
+  assert.deepEqual(body.retention, { strategy: 'kv_ttl', ttlSeconds: 7 * 24 * 60 * 60 })
   assert.equal(kv.getCalls(), 0)
+  assert.equal(kv.listCalls(), 0)
+  assert.equal(kv.deleteCalls(), 0)
+  assert.equal(kv.lastPutOptions().expirationTtl, 7 * 24 * 60 * 60)
   assert.equal(kv.size(), 1201)
-})
-
-test('pruning caps KV deletes per invocation and reports remaining work', async () => {
-  const bindings = env()
-  const kv = bindings.TEST_LOGS
-  for (let index = 0; index < 1200; index += 1) {
-    kv.seed(`log:known-${String(index).padStart(5, '0')}`, 'x'.repeat(778), { byteLength: 778 })
-  }
-
-  const response = await worker.fetch(new Request('https://worker.test/ingest', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ schemaVersion: 1, entries: [{ ...validEntry, id: 3 }] }),
-  }), bindings, { waitUntil() {} })
-
-  assert.equal(response.status, 202)
-  const body = await response.json()
-  assert.equal(body.retention.evictedEntries, 50)
-  assert.equal(body.retention.pendingEvictions, true)
-  assert.equal(kv.deleteCalls(), 50)
-  assert.equal(kv.size(), 1151)
 })
 
 test('ingest rejects requests from any other origin', async () => {
