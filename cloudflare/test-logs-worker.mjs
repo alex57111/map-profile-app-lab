@@ -5,6 +5,8 @@ const LOG_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_BODY_BYTES = 24 * 1024
 const MAX_BATCH_SIZE = 10
 const MAX_REPORT_ENTRIES = 1000
+// Keep each invocation comfortably below the Workers KV subrequest limit.
+const MAX_EVICTIONS_PER_REQUEST = 50
 const MAX_LIST_PAGES = 10
 const MAX_REQUESTS_PER_HOUR = 3600
 const RATE_WINDOW_MS = 60 * 60 * 1000
@@ -153,7 +155,7 @@ async function pruneLogStorage(env) {
   let total = knownSized.reduce((sum, item) => sum + item.byteLength, 0)
   const evict = []
   for (const item of knownSized) {
-    if (total <= MAX_LOG_BYTES) break
+    if (total <= MAX_LOG_BYTES || evict.length >= MAX_EVICTIONS_PER_REQUEST) break
     total -= item.byteLength
     evict.push(item.name)
   }
@@ -162,6 +164,7 @@ async function pruneLogStorage(env) {
     retainedBytes: total,
     unknownLegacyEntries: sized.length - knownSized.length,
     evictedEntries: evict.length,
+    pendingEvictions: total > MAX_LOG_BYTES,
   }
 }
 
