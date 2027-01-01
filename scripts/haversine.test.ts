@@ -5,10 +5,6 @@ import { haversineMetres, bearingDeg, eventsAhead } from '../src/engines/haversi
 
 const tests: Array<[string, () => void]> = []
 const t = (n: string, f: () => void) => tests.push([n, f])
-// Известные баги: тест обязан ПАДАТЬ, пока баг не исправлен. Когда начнёт проходить —
-// раннер скажет перенести его в t(). CI от todo не краснеет.
-const todos: Array<[string, () => void]> = []
-const todo = (n: string, f: () => void) => todos.push([n, f])
 
 const LAT = 54
 const LNG = 36
@@ -83,22 +79,19 @@ t('ahead: переход через север — курс 5°, событие 
   assert.equal(eventsAhead(LAT, LNG, 5, [at(300, 355)], 500, 30).length, 1)
 })
 
-// Известный баг: normAngle(deg) = ((deg + 180) % 360) - 180 не нормализует deg < -180
-// (в JS % сохраняет знак). Курс 331–359°, событие по другую сторону севера → отброшено.
-// Исправление: ((deg + 540) % 360) - 180. Нужна отдельная правка и проверка на телефоне.
-todo('ahead: курс 355°, событие на 5° (разница 10°) — должно быть', () => {
+t('ahead: курс 355°, событие на 5° (разница 10°) — есть', () => {
   assert.equal(eventsAhead(LAT, LNG, 355, [at(300, 5)], 500, 30).length, 1)
 })
-todo('ahead: курс 350°, событие на 15° (разница 25°) — должно быть', () => {
+t('ahead: курс 350°, событие на 15° (разница 25°) — есть', () => {
   assert.equal(eventsAhead(LAT, LNG, 350, [at(300, 15)], 500, 30).length, 1)
+})
+t('ahead: курс 5°, событие на 355° (разница 10°) — есть', () => {
+  assert.equal(eventsAhead(LAT, LNG, 5, [at(300, 355)], 500, 30).length, 1)
 })
 
 let fail = 0
 for (const [n, f] of tests) {
   try { f(); console.log('ok  ', n) } catch (e) { fail++; console.log('FAIL', n, (e as Error).message) }
-}
-for (const [n, f] of todos) {
-  try { f(); console.log('FIXED (перенеси из todo в t)', n) } catch { console.log('todo', n) }
 }
 console.log(`${tests.length - fail}/${tests.length}`)
 process.exit(fail ? 1 : 0)

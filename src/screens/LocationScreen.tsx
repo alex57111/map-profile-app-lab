@@ -237,9 +237,15 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   }, [roadConfirmed, gps.position?.lat, gps.position?.lng, combinedEvents])
   const proximityPosition = roadConfirmed ? gps.position : null
   const proximity = useProximityAlerts(proximityPosition, eventsWithin5Km, gps.simulated, eventsLoaded && roadConfirmed)
-  const legacy = useEventsAhead(proximityPosition, proximity.failed ? eventsWithin5Km : NO_EVENTS)
-  const alerts = proximity.failed ? legacy.alerts : proximity.alerts
-  const dismiss = proximity.failed ? legacy.dismiss : proximity.dismiss
+  const ahead = useEventsAhead(
+    proximityPosition,
+    eventsWithin5Km,
+    eventsLoaded && roadConfirmed && !!gps.position,
+  )
+  const dismiss = useCallback((eventId?: string) => {
+    ahead.dismiss(eventId)
+    proximity.dismiss(eventId)
+  }, [ahead.dismiss, proximity.dismiss])
   const speedLimit = useSpeedLimit(gps.position)
   const allOsmCameras = useOsmCameras(mapCenter)
   const osmCameras = useMemo(() => {
@@ -541,7 +547,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     : gps.estimatedPosition
   const speedKmh = displaySpeed ? displaySpeed.speed * 3.6 : 0
   // A queued alert is modal and must not be hidden by map sheets or route selection.
-  const alertVisible = alerts.length > 0
+  const alertVisible = proximity.alerts.length > 0 || ahead.alerts.length > 0
   const navActive = !!activeRoute && !alertVisible && !selecting
   const showRouteTip = selecting && routes.length > 1
 
@@ -648,9 +654,9 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         <CitySelectAlert onConfirm={applyCitySelection} onClose={closeCitySelect} />
       )}
 
-      {alertVisible && (proximity.failed
-        ? <EventAheadAlert alerts={alerts} onVote={handleVote} onDismiss={dismiss} />
-        : <ProximityToast alerts={proximity.alerts} onVote={handleVote} onDismiss={dismiss} />
+      {alertVisible && (proximity.alerts.length > 0
+        ? <ProximityToast alerts={proximity.alerts} onVote={handleVote} onDismiss={dismiss} />
+        : <EventAheadAlert alerts={ahead.alerts} onVote={handleVote} onDismiss={dismiss} />
       )}
 
       {!alertVisible && !activeRoute && !selecting && (
