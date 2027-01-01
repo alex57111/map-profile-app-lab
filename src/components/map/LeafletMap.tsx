@@ -142,6 +142,7 @@ export function LeafletMap({
   // autoCenter включён, обычное panTo без смены зума — не дёргаем зум на
   // каждый GPS-тик.
   const hasAutoCenteredRef = useRef(false)
+  const hasLivePositionRef = useRef(false)
   const prevPosRef = useRef<{ lat: number; lng: number; ts: number } | null>(null)
   const onEventClickRef = useRef(onEventClick)
   onEventClickRef.current = onEventClick
@@ -246,6 +247,23 @@ export function LeafletMap({
     el.addEventListener("touchend", onTouchEnd, { passive: true })
     el.addEventListener("touchcancel", onTouchEnd, { passive: true })
     map.on("zoom", () => { if (pinching) pinchUpdate(map.getZoom()) })
+    // Show the last locally cached position immediately while fresh GPS is
+    // acquiring. This marker is visual-only; GPS state, events and alerts
+    // continue to use only a live accepted fix.
+    const cachedFix = loadLastFix()
+    if (cachedFix) {
+      ownMarkerRef.current = L.marker([cachedFix.lat, cachedFix.lng], {
+        icon: L.divIcon({
+          html: '<div style="width:16px;height:16px;border-radius:50%;background:#9CA3AF;border:3px solid white;box-shadow:0 1px 5px rgba(0,0,0,.45)"></div>',
+          className: "",
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        }),
+        zIndexOffset: 900,
+        interactive: false,
+        title: "Последняя известная позиция — ожидаем GPS",
+      }).addTo(map)
+    }
     mapRef.current = map
 
     return () => {
@@ -276,12 +294,14 @@ export function LeafletMap({
     }
     if (!map) return
     if (!position) {
-      // Keep the last known marker visible, but turn it red when GPS is lost.
-      if (ownMarkerRef.current) {
+      // Keep a cached startup marker neutral until a live fix arrives.
+      // After a live fix, retain the established red lost-GPS indication.
+      if (ownMarkerRef.current && hasLivePositionRef.current) {
         ownMarkerRef.current.setIcon(arrowSvg(lastHeadingRef.current, gpsArrowColor, OWN_ARROW_SIZE))
       }
       return
     }
+    hasLivePositionRef.current = true
     lastHeadingRef.current = position.heading
     const latlng = L.latLng(position.lat, position.lng)
     if (!ownMarkerRef.current) {
