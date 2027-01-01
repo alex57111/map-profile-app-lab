@@ -253,7 +253,12 @@ export function LeafletMap({
     const cachedFix = loadLastFix()
     if (cachedFix) {
       ownMarkerRef.current = L.marker([cachedFix.lat, cachedFix.lng], {
-        icon: arrowSvg(0, "#9CA3AF", OWN_ARROW_SIZE),
+        icon: L.divIcon({
+          html: '<div style="width:16px;height:16px;border-radius:50%;background:#9CA3AF;border:3px solid white;box-shadow:0 1px 5px rgba(0,0,0,.45)"></div>',
+          className: "",
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        }),
         zIndexOffset: 900,
         interactive: false,
         title: "Последняя известная позиция — ожидаем GPS",
