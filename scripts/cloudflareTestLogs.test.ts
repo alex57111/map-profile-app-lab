@@ -4,20 +4,29 @@ import worker from '../cloudflare/test-logs-worker.mjs'
 
 function createKv() {
   const values = new Map()
+  const metadata = new Map()
+  let getCalls = 0
   return {
-    async get(key) { return values.get(key) ?? null },
-    async put(key, value) { values.set(key, value) },
+    async get(key) { getCalls += 1; return values.get(key) ?? null },
+    async put(key, value, options = {}) {
+      values.set(key, value)
+      if (options.metadata) metadata.set(key, options.metadata)
+    },
+    async delete(key) { values.delete(key); metadata.delete(key) },
     async list({ prefix = '', limit = 1000, cursor } = {}) {
       const keys = [...values.keys()].filter((key) => key.startsWith(prefix)).sort()
       const start = cursor ? Number(cursor) : 0
       const page = keys.slice(start, start + limit)
       const next = start + page.length
       return {
-        keys: page.map((name) => ({ name })),
+        keys: page.map((name) => ({ name, ...(metadata.has(name) ? { metadata: metadata.get(name) } : {}) })),
         list_complete: next >= keys.length,
         cursor: next >= keys.length ? undefined : String(next),
       }
     },
+    seed(key, value, meta) { values.set(key, value); if (meta) metadata.set(key, meta) },
+    getCalls() { return getCalls },
+    size() { return values.size },
   }
 }
 
@@ -61,6 +70,27 @@ test('ingest accepts a valid batch from the staging origin and filters unknown f
   const report = await reportResponse.json()
   assert.equal(report.entryCount, 1)
   assert.equal(report.entries[0].details.privateValue, undefined)
+})
+
+test('pruning legacy KV entries does not fan out one get request per key', async () => {
+  const bindings = env()
+  const kv = bindings.TEST_LOGS
+  for (let index = 0; index < 1200; index += 1) {
+    kv.seed(`log:legacy-${String(index).padStart(5, '0')}`, JSON.stringify({ legacy: true }))
+  }
+
+  const response = await worker.fetch(new Request('https://worker.test/ingest', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ schemaVersion: 1, entries: [{ ...validEntry, id: 2 }] }),
+  }), bindings, { waitUntil() {} })
+
+  assert.equal(response.status, 202)
+  const body = await response.json()
+  assert.equal(body.accepted, 1)
+  assert.equal(body.retention.unknownLegacyEntries, 1200)
+  assert.equal(kv.getCalls(), 0)
+  assert.equal(kv.size(), 1201)
 })
 
 test('ingest rejects requests from any other origin', async () => {
