@@ -6,13 +6,14 @@ function createKv() {
   const values = new Map()
   const metadata = new Map()
   let getCalls = 0
+  let deleteCalls = 0
   return {
     async get(key) { getCalls += 1; return values.get(key) ?? null },
     async put(key, value, options = {}) {
       values.set(key, value)
       if (options.metadata) metadata.set(key, options.metadata)
     },
-    async delete(key) { values.delete(key); metadata.delete(key) },
+    async delete(key) { deleteCalls += 1; values.delete(key); metadata.delete(key) },
     async list({ prefix = '', limit = 1000, cursor } = {}) {
       const keys = [...values.keys()].filter((key) => key.startsWith(prefix)).sort()
       const start = cursor ? Number(cursor) : 0
@@ -26,6 +27,7 @@ function createKv() {
     },
     seed(key, value, meta) { values.set(key, value); if (meta) metadata.set(key, meta) },
     getCalls() { return getCalls },
+    deleteCalls() { return deleteCalls },
     size() { return values.size },
   }
 }
@@ -91,6 +93,27 @@ test('pruning legacy KV entries does not fan out one get request per key', async
   assert.equal(body.retention.unknownLegacyEntries, 1200)
   assert.equal(kv.getCalls(), 0)
   assert.equal(kv.size(), 1201)
+})
+
+test('pruning caps KV deletes per invocation and reports remaining work', async () => {
+  const bindings = env()
+  const kv = bindings.TEST_LOGS
+  for (let index = 0; index < 1200; index += 1) {
+    kv.seed(`log:known-${String(index).padStart(5, '0')}`, 'x'.repeat(778), { byteLength: 778 })
+  }
+
+  const response = await worker.fetch(new Request('https://worker.test/ingest', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ schemaVersion: 1, entries: [{ ...validEntry, id: 3 }] }),
+  }), bindings, { waitUntil() {} })
+
+  assert.equal(response.status, 202)
+  const body = await response.json()
+  assert.equal(body.retention.evictedEntries, 50)
+  assert.equal(body.retention.pendingEvictions, true)
+  assert.equal(kv.deleteCalls(), 50)
+  assert.equal(kv.size(), 1151)
 })
 
 test('ingest rejects requests from any other origin', async () => {
