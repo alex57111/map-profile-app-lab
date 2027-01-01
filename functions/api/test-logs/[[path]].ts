@@ -2,16 +2,23 @@ const ALLOWED_ORIGIN = 'https://alex57111.github.io'
 const MAX_BODY_BYTES = 24 * 1024
 const MAX_BATCH_SIZE = 10
 
+interface AnalyticsEngineBinding {
+  writeDataPoint(data: { blobs?: string[]; doubles?: number[]; indexes?: string[] }): void
+}
+interface Env {
+  TEST_LOGS_ANALYTICS?: AnalyticsEngineBinding
+}
+
 const SAFE_DETAIL_KEYS = new Set([
   'accuracyM', 'fixAgeMs', 'timestampOrigin', 'eventCount', 'candidateCount',
   'queueCount', 'alertRadiusM', 'nearest1Id', 'nearest1Type', 'nearest1DistanceM',
   'nearest1NorthM', 'nearest1EastM', 'nearest2Id', 'nearest2Type',
-  'nearest2DistanceM', 'nearest2NorthM', 'nearest3Id', 'nearest3Type',
-  'nearest3DistanceM', 'nearest3NorthM', 'nearest3EastM', 'decision', 'reason',
-  'simulated', 'displayedEventId', 'tab', 'zoom', 'gpsQuality', 'gpsStatus',
-  'eventType', 'result', 'durationMs', 'distanceBand', 'target', 'count',
-  'status', 'source', 'eventId', 'vote', 'backendMode', 'errorType',
-  'errorCode', 'recoverable', 'initDataLength', 'telegramPresent',
+  'nearest2DistanceM', 'nearest3Id', 'nearest3Type', 'nearest3DistanceM',
+  'nearest3NorthM', 'nearest3EastM', 'decision', 'reason', 'simulated',
+  'displayedEventId', 'tab', 'zoom', 'gpsQuality', 'gpsStatus', 'eventType',
+  'result', 'durationMs', 'distanceBand', 'target', 'count', 'status', 'source',
+  'eventId', 'vote', 'backendMode', 'errorType', 'errorCode', 'recoverable',
+  'initDataLength', 'telegramPresent',
 ])
 
 function isAllowedOrigin(origin: string | null): boolean {
@@ -67,27 +74,28 @@ function sanitizeEntry(value: unknown): Record<string, unknown> | null {
   return entry
 }
 
-export async function onRequest({ request, params }: {
+export async function onRequest({ request, params, env }: {
   request: Request
   params: { path?: string | string[] }
+  env?: Env
 }): Promise<Response> {
   const segments = Array.isArray(params.path) ? params.path : params.path ? [params.path] : []
   const endpoint = segments.join('/')
+  const origin = request.headers.get('Origin')
 
   if (endpoint === 'health' && request.method === 'GET') {
+    const configured = Boolean(env?.TEST_LOGS_ANALYTICS)
     return json({
-      ok: true,
+      ok: configured,
       service: 'map-profile-lab-test-logs',
-      transport: 'cloudflare-workers-observability',
+      storage: configured ? 'analytics_engine' : 'unconfigured',
       serverTime: new Date().toISOString(),
-    })
+    }, configured ? 200 : 503, origin)
   }
 
   if (request.method !== 'POST' || endpoint !== 'ingest') {
-    return json({ error: 'not_found' }, 404)
+    return json({ error: 'not_found' }, 404, origin)
   }
-
-  const origin = request.headers.get('Origin')
   if (!isAllowedOrigin(origin)) return json({ error: 'origin_not_allowed' }, 403)
 
   const contentLength = Number(request.headers.get('Content-Length') || 0)
@@ -115,15 +123,34 @@ export async function onRequest({ request, params }: {
     return json({ error: 'invalid_entry' }, 400, origin)
   }
 
-  const receivedAt = new Date().toISOString()
-  // One structured Observability event per batch. No KV list/put/delete calls,
-  // no report-dispatch cooldown key, and no dependency on KV daily write quota.
-  console.log('test_log_batch', {
-    schemaVersion: 1,
-    receivedAt,
-    entryCount: entries.length,
-    entries,
-  })
+  const analytics = env?.TEST_LOGS_ANALYTICS
+  if (!analytics) {
+    console.error('test_log_storage_unconfigured', { receivedAt: new Date().toISOString() })
+    return json({ error: 'storage_unavailable', retryable: true }, 503, origin)
+  }
 
-  return json({ accepted: entries.length, receivedAt }, 202, origin)
+  try {
+    for (const entry of entries as Record<string, unknown>[]) {
+      const details = entry.details && typeof entry.details === 'object'
+        ? JSON.stringify(entry.details)
+        : '{}'
+      analytics.writeDataPoint({
+        blobs: [
+          String(entry.timestamp),
+          String(entry.category),
+          String(entry.action),
+          typeof entry.screen === 'string' ? entry.screen : '',
+          details,
+        ],
+        doubles: [Number(entry.id)],
+      })
+    }
+  } catch {
+    console.error('test_log_analytics_write_failed', { receivedAt: new Date().toISOString() })
+    return json({ error: 'storage_write_failed', retryable: true }, 503, origin)
+  }
+
+  const receivedAt = new Date().toISOString()
+  console.log('test_log_batch_accepted', { receivedAt, entryCount: entries.length })
+  return json({ accepted: entries.length, receivedAt, storage: 'analytics_engine' }, 202, origin)
 }
