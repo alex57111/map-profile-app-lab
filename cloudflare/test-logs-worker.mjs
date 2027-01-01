@@ -135,20 +135,33 @@ async function pruneLogStorage(env) {
     keys.push(...result.keys); cursor = result.list_complete ? undefined : result.cursor
     if (!cursor) break
   }
-  const sized = await Promise.all(keys.map(async (item) => {
-    let byteLength = Number(item.metadata?.byteLength)
-    if (!Number.isFinite(byteLength) || byteLength < 0) {
-      const value = await env.TEST_LOGS.get(item.name)
-      byteLength = value ? new TextEncoder().encode(value).byteLength : 0
+  // Never fan out one KV.get() per legacy key. Old entries predate byteLength
+  // metadata; keep them until their seven-day TTL expires and account only for
+  // entries whose size is known. New writes always include byteLength metadata.
+  const sized = keys.map((item) => {
+    const rawByteLength = item.metadata?.byteLength
+    const hasKnownSize = typeof rawByteLength === 'number' &&
+      Number.isFinite(rawByteLength) && rawByteLength >= 0
+    return {
+      name: item.name,
+      byteLength: hasKnownSize ? rawByteLength : 0,
+      hasKnownSize,
     }
-    return { name: item.name, byteLength }
-  }))
+  })
   let total = sized.reduce((sum, item) => sum + item.byteLength, 0)
   sized.sort((a, b) => a.name.localeCompare(b.name))
   const evict = []
-  for (const item of sized) { if (total <= MAX_LOG_BYTES) break; total -= item.byteLength; evict.push(item.name) }
+  for (const item of sized) {
+    if (total <= MAX_LOG_BYTES) break
+    total -= item.byteLength
+    evict.push(item.name)
+  }
   if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
-  return { retainedBytes: total, evictedEntries: evict.length }
+  return {
+    retainedBytes: total,
+    unknownLegacyEntries: sized.filter((item) => !item.hasKnownSize).length,
+    evictedEntries: evict.length,
+  }
 }
 
 async function ingest(request, env, ctx) {
