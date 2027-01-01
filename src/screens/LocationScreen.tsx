@@ -500,7 +500,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const handleRecenter = useCallback(() => {
     const map = mapRef.current; if (!map) return
     if (gps.position) {
-      // The visible arrow may be road-snapped by up to 40 m. Recenter on the
+      // The visible arrow may be road-snapped by up to 50 m. Recenter on the
       // exact position rendered by LeafletMap, not the unsnapped raw GPS fix.
       // Raw GPS remains authoritative for speed and all non-display logic.
       const target = mapDisplayPosition ?? gps.position
