@@ -30,6 +30,7 @@ export function TestLogPanel() {
   const [pending, setPending] = useState(() => getPendingTestLogCount())
   const [configured] = useState(() => isTestLogTransportConfigured())
   const [transport, setTransport] = useState(() => getTestLogTransportStatus())
+  const usesConfiguredWorker = Boolean(import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim())
   const isPagesPreview = typeof window !== 'undefined'
     && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')
 
@@ -79,7 +80,7 @@ export function TestLogPanel() {
             Записано {count} из {TEST_LOG_LIMIT}. Последние записи сохраняются автоматически.
           </div>
           <div style={{ fontSize: 11, color: '#bbb', marginBottom: 5 }}>
-            Канал: {isPagesPreview ? 'Pages Function → Analytics Engine' : 'Worker endpoint'}
+            Канал: {usesConfiguredWorker ? 'Cloudflare Worker → KV' : isPagesPreview ? 'Pages Function → Analytics Engine (резерв)' : 'Worker endpoint'}
           </div>
           <div style={{ fontSize: 11, color: statusColor, marginBottom: 5 }}>
             Состояние: {stateLabels[transport.state]}
