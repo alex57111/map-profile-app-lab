@@ -1,12 +1,9 @@
 const ALLOWED_ORIGIN = 'https://alex57111.github.io'
-const MAX_LOG_BYTES = 500 * 1024
 const LOG_PREFIX = 'log:'
 const LOG_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_BODY_BYTES = 24 * 1024
 const MAX_BATCH_SIZE = 10
 const MAX_REPORT_ENTRIES = 1000
-// Keep each invocation comfortably below the Workers KV subrequest limit.
-const MAX_EVICTIONS_PER_REQUEST = 50
 const MAX_LIST_PAGES = 10
 const MAX_REQUESTS_PER_HOUR = 3600
 const RATE_WINDOW_MS = 60 * 60 * 1000
@@ -130,44 +127,6 @@ async function dispatchReport(env) {
   }
 }
 
-async function pruneLogStorage(env) {
-  const keys = []; let cursor
-  for (let page = 0; page < 100; page += 1) {
-    const result = await env.TEST_LOGS.list({ prefix: LOG_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) })
-    keys.push(...result.keys); cursor = result.list_complete ? undefined : result.cursor
-    if (!cursor) break
-  }
-  // Never fan out one KV.get() per legacy key. Old entries predate byteLength
-  // metadata; keep them until their seven-day TTL expires and account only for
-  // entries whose size is known. New writes always include byteLength metadata.
-  const sized = keys.map((item) => {
-    const rawByteLength = item.metadata?.byteLength
-    const hasKnownSize = typeof rawByteLength === 'number' &&
-      Number.isFinite(rawByteLength) && rawByteLength >= 0
-    return {
-      name: item.name,
-      byteLength: hasKnownSize ? rawByteLength : 0,
-      hasKnownSize,
-    }
-  })
-  const knownSized = sized.filter((item) => item.hasKnownSize)
-    .sort((a, b) => a.name.localeCompare(b.name))
-  let total = knownSized.reduce((sum, item) => sum + item.byteLength, 0)
-  const evict = []
-  for (const item of knownSized) {
-    if (total <= MAX_LOG_BYTES || evict.length >= MAX_EVICTIONS_PER_REQUEST) break
-    total -= item.byteLength
-    evict.push(item.name)
-  }
-  if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
-  return {
-    retainedBytes: total,
-    unknownLegacyEntries: sized.length - knownSized.length,
-    evictedEntries: evict.length,
-    pendingEvictions: total > MAX_LOG_BYTES,
-  }
-}
-
 async function ingest(request, env, ctx) {
   const origin = request.headers.get('Origin')
   if (!isAllowedOrigin(origin)) return json({ error: 'origin_not_allowed' }, 403)
@@ -202,9 +161,11 @@ async function ingest(request, env, ctx) {
     return env.TEST_LOGS.put(key, value, { expirationTtl: LOG_TTL_SECONDS, metadata: { byteLength: new TextEncoder().encode(value).byteLength } })
   }))
 
-  const retention = await pruneLogStorage(env)
+  // Each record already has a seven-day KV TTL. Do not list or delete keys on
+  // the ingest path: Free-tier daily list/delete quotas must never block writes.
+  const retention = { strategy: 'kv_ttl', ttlSeconds: LOG_TTL_SECONDS }
   ctx.waitUntil(dispatchReport(env))
-  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention: { maxBytes: MAX_LOG_BYTES, ...retention } }, 202, origin)
+  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention }, 202, origin)
 }
 
 async function readReport(env) {
