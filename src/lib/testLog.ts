@@ -96,13 +96,14 @@ export function getPendingTestLogCount(): number {
 }
 
 function getTransportEndpoint(): string {
-  // Lab Preview uses its same-origin Pages Function so diagnostics do not
-  // depend on the separate KV-backed Worker or its daily write quota.
+  // Prefer the existing KV-backed Worker: its awaited KV.put() is the durable
+  // acknowledgement path for test logs. Pages Function is only a same-origin
+  // fallback when a Preview has no configured Worker endpoint.
+  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (configured) return configured
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')) {
     return `${window.location.origin}/api/test-logs`
   }
-  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
-  if (configured) return configured
   return ''
 }
 
