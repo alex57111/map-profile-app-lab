@@ -215,6 +215,7 @@ export function clearTestLog(): void {
   retryTimer = undefined
   flushTimer = undefined
   retryAttempt = 0
+  transportStatus = { state: 'idle', pendingCount: 0 }
   try {
     localStorage.removeItem(STORAGE_KEY)
     localStorage.removeItem(PENDING_KEY)
@@ -222,6 +223,7 @@ export function clearTestLog(): void {
   } catch { /* no-op */ }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
+    window.dispatchEvent(new CustomEvent('map-profile-test-log-transport-updated'))
   }
 }
 
@@ -235,7 +237,7 @@ export function initTestLogCapture(): () => void {
     if (savedStatus) {
       const parsed = JSON.parse(savedStatus) as Partial<TestLogTransportStatus>
       if (parsed && typeof parsed.state === 'string') transportStatus = {
-        state: ['idle', 'sending', 'retrying', 'ok', 'unconfigured'].includes(parsed.state)
+        state: parsed.state === 'sending' ? 'retrying' : ['idle', 'retrying', 'ok', 'unconfigured'].includes(parsed.state)
           ? parsed.state as TestLogTransportStatus['state'] : 'idle',
         pendingCount: pendingEntries.length,
         ...(typeof parsed.lastAttemptAt === 'string' ? { lastAttemptAt: parsed.lastAttemptAt } : {}),
@@ -309,7 +311,7 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
-  // Confirms browser → Worker → KV delivery even before the first user action.
+  // Confirms browser → Pages Function → Analytics Engine delivery even before the first user action.
   recordTestLog({ category: 'app', action: 'session_start', screen: location.pathname })
   void flushTestLog()
 
