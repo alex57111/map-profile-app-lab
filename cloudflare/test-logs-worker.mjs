@@ -148,10 +148,11 @@ async function pruneLogStorage(env) {
       hasKnownSize,
     }
   })
-  let total = sized.reduce((sum, item) => sum + item.byteLength, 0)
-  sized.sort((a, b) => a.name.localeCompare(b.name))
+  const knownSized = sized.filter((item) => item.hasKnownSize)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  let total = knownSized.reduce((sum, item) => sum + item.byteLength, 0)
   const evict = []
-  for (const item of sized) {
+  for (const item of knownSized) {
     if (total <= MAX_LOG_BYTES) break
     total -= item.byteLength
     evict.push(item.name)
@@ -159,7 +160,7 @@ async function pruneLogStorage(env) {
   if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
   return {
     retainedBytes: total,
-    unknownLegacyEntries: sized.filter((item) => !item.hasKnownSize).length,
+    unknownLegacyEntries: sized.length - knownSized.length,
     evictedEntries: evict.length,
   }
 }
