@@ -189,7 +189,6 @@ async function readReport(env) {
     source: 'cloudflare-workers-kv',
     environment: 'staging',
     maxEntries: MAX_REPORT_ENTRIES,
-    maxBytes: MAX_LOG_BYTES,
     entryCount: entries.length,
     entries,
   }
