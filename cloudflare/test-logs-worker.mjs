@@ -1,5 +1,4 @@
 const ALLOWED_ORIGIN = 'https://alex57111.github.io'
-const MAX_LOG_BYTES = 500 * 1024
 const LOG_PREFIX = 'log:'
 const LOG_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_BODY_BYTES = 24 * 1024
@@ -128,29 +127,6 @@ async function dispatchReport(env) {
   }
 }
 
-async function pruneLogStorage(env) {
-  const keys = []; let cursor
-  for (let page = 0; page < 100; page += 1) {
-    const result = await env.TEST_LOGS.list({ prefix: LOG_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) })
-    keys.push(...result.keys); cursor = result.list_complete ? undefined : result.cursor
-    if (!cursor) break
-  }
-  const sized = await Promise.all(keys.map(async (item) => {
-    let byteLength = Number(item.metadata?.byteLength)
-    if (!Number.isFinite(byteLength) || byteLength < 0) {
-      const value = await env.TEST_LOGS.get(item.name)
-      byteLength = value ? new TextEncoder().encode(value).byteLength : 0
-    }
-    return { name: item.name, byteLength }
-  }))
-  let total = sized.reduce((sum, item) => sum + item.byteLength, 0)
-  sized.sort((a, b) => a.name.localeCompare(b.name))
-  const evict = []
-  for (const item of sized) { if (total <= MAX_LOG_BYTES) break; total -= item.byteLength; evict.push(item.name) }
-  if (evict.length) await Promise.all(evict.map((key) => env.TEST_LOGS.delete(key)))
-  return { retainedBytes: total, evictedEntries: evict.length }
-}
-
 async function ingest(request, env, ctx) {
   const origin = request.headers.get('Origin')
   if (!isAllowedOrigin(origin)) return json({ error: 'origin_not_allowed' }, 403)
@@ -185,9 +161,11 @@ async function ingest(request, env, ctx) {
     return env.TEST_LOGS.put(key, value, { expirationTtl: LOG_TTL_SECONDS, metadata: { byteLength: new TextEncoder().encode(value).byteLength } })
   }))
 
-  const retention = await pruneLogStorage(env)
+  // Each record already has a seven-day KV TTL. Do not list or delete keys on
+  // the ingest path: Free-tier daily list/delete quotas must never block writes.
+  const retention = { strategy: 'kv_ttl', ttlSeconds: LOG_TTL_SECONDS }
   ctx.waitUntil(dispatchReport(env))
-  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention: { maxBytes: MAX_LOG_BYTES, ...retention } }, 202, origin)
+  return json({ accepted: entries.length, receivedAt, reportDispatchScheduled: true, retention }, 202, origin)
 }
 
 async function readReport(env) {
@@ -211,7 +189,6 @@ async function readReport(env) {
     source: 'cloudflare-workers-kv',
     environment: 'staging',
     maxEntries: MAX_REPORT_ENTRIES,
-    maxBytes: MAX_LOG_BYTES,
     entryCount: entries.length,
     entries,
   }

@@ -12,8 +12,17 @@ export interface TestLogEntry extends TestLogInput {
   timestamp: string
 }
 
+export interface TestLogTransportStatus {
+  state: 'idle' | 'sending' | 'retrying' | 'ok' | 'unconfigured'
+  pendingCount: number
+  lastAttemptAt?: string
+  lastSuccessAt?: string
+  lastError?: string
+}
+
 const STORAGE_KEY = 'map-profile-test-log-v1'
 const PENDING_KEY = 'map-profile-test-log-pending-v1'
+const TRANSPORT_STATUS_KEY = 'map-profile-test-log-transport-v1'
 export const TEST_LOG_LIMIT = 100
 const BATCH_SIZE = 10
 let memoryEntries: TestLogEntry[] = []
@@ -23,6 +32,21 @@ let flushInProgress = false
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let flushTimer: ReturnType<typeof setTimeout> | undefined
 let retryAttempt = 0
+let transportStatus: TestLogTransportStatus = { state: 'idle', pendingCount: 0 }
+
+function updateTransportStatus(patch: Partial<TestLogTransportStatus>): void {
+  transportStatus = { ...transportStatus, ...patch, pendingCount: pendingEntries.length }
+  try { localStorage.setItem(TRANSPORT_STATUS_KEY, JSON.stringify(transportStatus)) } catch {
+    // Transport diagnostics must never interfere with app functionality.
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('map-profile-test-log-transport-updated'))
+  }
+}
+
+export function getTestLogTransportStatus(): TestLogTransportStatus {
+  return { ...transportStatus, pendingCount: pendingEntries.length }
+}
 
 const SAFE_DETAIL_KEYS = new Set([
   'accuracyM', 'fixAgeMs', 'timestampOrigin', 'eventCount', 'candidateCount', 'queueCount', 'alertRadiusM', 'nearest1Id', 'nearest1Type', 'nearest1DistanceM', 'nearest1NorthM', 'nearest1EastM', 'nearest2Id', 'nearest2Type', 'nearest2DistanceM', 'nearest2NorthM', 'nearest2EastM', 'nearest3Id', 'nearest3Type', 'nearest3DistanceM', 'nearest3NorthM', 'nearest3EastM', 'decision', 'reason', 'simulated', 'displayedEventId',
@@ -72,13 +96,14 @@ export function getPendingTestLogCount(): number {
 }
 
 function getTransportEndpoint(): string {
-  // Lab Preview uses its same-origin Pages Function so diagnostics do not
-  // depend on the separate KV-backed Worker or its daily write quota.
+  // Prefer the existing KV-backed Worker: its awaited KV.put() is the durable
+  // acknowledgement path for test logs. Pages Function is only a same-origin
+  // fallback when a Preview has no configured Worker endpoint.
+  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
+  if (configured) return configured
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.map-profile-app-lab-preview.pages.dev')) {
     return `${window.location.origin}/api/test-logs`
   }
-  const configured = import.meta.env.VITE_TEST_LOG_ENDPOINT?.trim()
-  if (configured) return configured
   return ''
 }
 
@@ -133,12 +158,17 @@ export function recordTestLog(input: TestLogInput): void {
 
 export async function flushTestLog(): Promise<void> {
   const endpoint = getTransportEndpoint()
-  if (flushInProgress || pendingEntries.length === 0 || !endpoint) return
+  if (flushInProgress || pendingEntries.length === 0) return
+  if (!endpoint) {
+    updateTransportStatus({ state: 'unconfigured', lastError: 'transport_not_configured' })
+    return
+  }
   if (flushTimer) clearTimeout(flushTimer)
   flushTimer = undefined
   flushInProgress = true
   const batch = [...pendingEntries].slice(0, BATCH_SIZE)
   let uploaded = false
+  updateTransportStatus({ state: 'sending', lastAttemptAt: new Date().toISOString(), lastError: undefined })
   try {
     const response = await fetch(`${endpoint.replace(/\/$/, '')}/ingest`, {
       method: 'POST',
@@ -157,7 +187,17 @@ export async function flushTestLog(): Promise<void> {
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
     uploaded = true
     retryAttempt = 0
-  } catch {
+    updateTransportStatus({ state: 'ok', lastSuccessAt: new Date().toISOString(), lastError: undefined })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'unknown_transport_error'
+    const safeMessage = message.startsWith('Test log upload failed: ')
+      ? message
+      : message.includes('acknowledged') ? 'invalid_server_acknowledgement' : 'network_or_response_error'
+    updateTransportStatus({ state: 'retrying', lastError: safeMessage })
+    console.warn('[test-log] batch delivery failed; queued events retained', {
+      pendingCount: pendingEntries.length,
+      error: safeMessage,
+    })
     // Keep the durable local queue and retry automatically with bounded backoff.
   } finally {
     flushInProgress = false
@@ -176,12 +216,15 @@ export function clearTestLog(): void {
   retryTimer = undefined
   flushTimer = undefined
   retryAttempt = 0
+  transportStatus = { state: 'idle', pendingCount: 0 }
   try {
     localStorage.removeItem(STORAGE_KEY)
     localStorage.removeItem(PENDING_KEY)
+    localStorage.removeItem(TRANSPORT_STATUS_KEY)
   } catch { /* no-op */ }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('map-profile-test-log-updated'))
+    window.dispatchEvent(new CustomEvent('map-profile-test-log-transport-updated'))
   }
 }
 
@@ -190,6 +233,22 @@ export function initTestLogCapture(): () => void {
 
   memoryEntries = readEntries(STORAGE_KEY)
   pendingEntries = readEntries(PENDING_KEY)
+  try {
+    const savedStatus = localStorage.getItem(TRANSPORT_STATUS_KEY)
+    if (savedStatus) {
+      const parsed = JSON.parse(savedStatus) as Partial<TestLogTransportStatus>
+      if (parsed && typeof parsed.state === 'string') transportStatus = {
+        state: parsed.state === 'sending' ? 'retrying' : ['idle', 'retrying', 'ok', 'unconfigured'].includes(parsed.state)
+          ? parsed.state as TestLogTransportStatus['state'] : 'idle',
+        pendingCount: pendingEntries.length,
+        ...(typeof parsed.lastAttemptAt === 'string' ? { lastAttemptAt: parsed.lastAttemptAt } : {}),
+        ...(typeof parsed.lastSuccessAt === 'string' ? { lastSuccessAt: parsed.lastSuccessAt } : {}),
+        ...(typeof parsed.lastError === 'string' ? { lastError: parsed.lastError } : {}),
+      }
+    }
+  } catch {
+    transportStatus = { state: 'idle', pendingCount: pendingEntries.length }
+  }
   nextId = Math.max(0, ...memoryEntries.map((entry) => entry.id || 0)) + 1
 
   const onClick = (event: MouseEvent) => {
@@ -253,7 +312,7 @@ export function initTestLogCapture(): () => void {
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   window.addEventListener('pagehide', onPageHide)
-  // Confirms browser → Worker → KV delivery even before the first user action.
+  // Confirms browser → Pages Function → Analytics Engine delivery even before the first user action.
   recordTestLog({ category: 'app', action: 'session_start', screen: location.pathname })
   void flushTestLog()
 

@@ -45,8 +45,8 @@ jobs:
           VITE_SUPABASE_URL: 'https://rozkposfqotsgkoqqabm.supabase.co'
           VITE_SUPABASE_ANON_KEY: 'sb_publishable_ci_test_placeholder'
           VITE_TEST_LOG_ENDPOINT: 'https://map-profile-test-logs.avan77333.workers.dev'
-      - name: Probe Lab test-log Worker ingest
-        if: github.event_name == 'pull_request' && github.head_ref == 'fix/gps-preview-logs'
+      - name: Probe Lab KV-backed test-log Worker ingest
+        if: github.event_name == 'pull_request' && (github.head_ref == 'fix/gps-preview-logs' || github.head_ref == 'fix/v4.2-reliable-test-logs')
         run: node scripts/probe-test-logs.mjs
 
   edge-functions:
