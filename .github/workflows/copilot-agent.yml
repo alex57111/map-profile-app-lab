@@ -38,7 +38,7 @@ jobs:
           if [ "$count" -gt 0 ]; then
             {
               echo "skip=true"
-              echo "reason=Existing pull request(s) target $TARGET_BRANCH; waiting for human review."
+              echo "reason=Existing v4.2 stack pull request(s) remain open; waiting for human review."
             } >> "$GITHUB_OUTPUT"
             {
               echo "## Agent paused"
