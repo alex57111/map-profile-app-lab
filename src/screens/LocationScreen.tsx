@@ -229,7 +229,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])
-  // Road-event visibility and new alert candidates are limited to 500 m.
+  // Road-event markers, camera markers, counters and new alert candidates use a 500 m radius.
   // Already queued alerts remain governed by the authoritative event snapshot.
   // GPS TEST bypasses road matching but keeps the same radius.
   const eventsWithin500m = useMemo(() => {
