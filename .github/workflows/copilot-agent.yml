@@ -169,7 +169,8 @@ jobs:
 
           STRICT CHANGE BOUNDARY
           - You may change only files under src/ and new or existing scripts/*.test.ts files.
-          - Do not change package files, lockfiles, workflows, documentation, environment files, auth, Supabase schema/functions, SQL, Cloudflare, deployment settings, GPS providers, or secrets.
+          - Do not change package files, lockfiles, workflows, documentation, environment files, auth, Supabase schema/functions, SQL, Cloudflare, deployment settings, or secrets.
+          - Do not replace or re-architect GPS providers. A narrow provider correction is allowed only when the exact defect is proven by code/log evidence and covered by a regression test.
           - Do not run deployment, migration, destructive, credential, or network commands.
           - Do not create branches, commits, pushes, or pull requests. The outer workflow performs those steps after validating your diff.
           - Do not read environment variables or attempt to expose credentials.
@@ -200,7 +201,8 @@ jobs:
             ATTACH_ARGS=(--attachment "$RUNNER_TEMP/test-logs/latest.json")
           fi
           copilot -p "$PROMPT" -s "${ATTACH_ARGS[@]}" \
-            --allow-tool='read,write,shell(npm run verify),shell(npm test),shell(npm run typecheck),shell(npm run build),shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git grep:*),shell(git ls-files:*)' \
+            --allow-tool='read,write,url,shell(npm run verify),shell(npm test),shell(npm run typecheck),shell(npm run build),shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git grep:*),shell(git ls-files:*)' \
+            --allow-url=github.com --allow-url=raw.githubusercontent.com \
             --deny-tool='shell(git push),shell(git checkout),shell(git branch),shell(git reset),shell(git clean),shell(git add),shell(git commit),shell(gh),shell(curl),shell(wget)' \
             2>&1 | tee "$REPORT_FILE"
 
