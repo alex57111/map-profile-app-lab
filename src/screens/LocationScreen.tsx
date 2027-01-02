@@ -241,6 +241,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
     proximityPosition,
     eventsWithin5Km,
     eventsLoaded && roadConfirmed && !!gps.position,
+    events,
   )
   const dismiss = useCallback((eventId?: string) => {
     ahead.dismiss(eventId)

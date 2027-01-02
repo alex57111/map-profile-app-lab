@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { eventsAhead, haversineMetres } from "../engines/haversine"
+import { retainAlertsForSnapshot } from "../engines/eventAlertQueue"
 import type { RoadEvent } from "../types/event"
 import type { GPSPosition } from "../types/geo"
 import { Sentry } from "../lib/sentry"
@@ -22,6 +23,7 @@ export function useEventsAhead(
   position: GPSPosition | null,
   events: RoadEvent[],
   snapshotComplete = false,
+  authoritativeEvents: RoadEvent[] = events,
 ): { alerts: EventAlert[]; dismiss: (eventId?: string) => void } {
   const [alerts, setAlerts] = useState<EventAlert[]>([])
   const dismissedRef = useRef<Set<string>>(new Set())
@@ -47,9 +49,8 @@ export function useEventsAhead(
     try {
       const speedMps = Number.isFinite(position.speed) ? Math.max(0, position.speed) : 0
       const lookAheadM = alertDistanceM(speedMps * 3.6)
-      // Follow the proven forward-cone pattern: only classify an event as ahead
-      // when the moving GPS fix has a usable course. The separate 20m proximity
-      // check remains radial and catches events regardless of heading.
+      // Only nearby events can create a new alert; pending alerts are retained
+      // against the complete authoritative event snapshot below.
       const candidates = speedMps >= MIN_AHEAD_SPEED_MPS && Number.isFinite(position.heading)
         ? eventsAhead(
             position.lat, position.lng, position.heading,
@@ -62,7 +63,7 @@ export function useEventsAhead(
       const candidateIds = new Set(candidates.map(({ event }) => event.id))
 
       for (const id of [...dismissedRef.current]) {
-        const event = events.find((item) => item.id === id)
+        const event = authoritativeEvents.find((item) => item.id === id)
         if (!event || haversineMetres(position.lat, position.lng, event.lat, event.lng) > lookAheadM + 100) {
           dismissedRef.current.delete(id)
         }
@@ -72,16 +73,12 @@ export function useEventsAhead(
         const byId = new Map(previous.map((item) => [item.event.id, item]))
         for (const item of candidates) {
           if (dismissedRef.current.has(item.event.id)) continue
-          const existing = byId.get(item.event.id)
-          byId.set(item.event.id, {
-            event: item.event,
-            distanceM: item.distanceM,
-          })
-          if (existing) continue
+          byId.set(item.event.id, { event: item.event, distanceM: item.distanceM })
         }
-        // Keep pending alerts until the user votes; only refresh their live distance.
-        for (const [id, item] of byId) {
-          const fresh = events.find((event) => event.id === id)
+        // Keep pending alerts until the user votes; refresh their distance from
+        // the authoritative list even after they leave the 5 km candidate area.
+        for (const [id] of byId) {
+          const fresh = authoritativeEvents.find((event) => event.id === id)
           if (fresh) byId.set(id, {
             event: fresh,
             distanceM: haversineMetres(position.lat, position.lng, fresh.lat, fresh.lng),
@@ -93,19 +90,16 @@ export function useEventsAhead(
     } catch (error) {
       Sentry.captureException(error, { tags: { op: "useEventsAhead.detectAlerts" } })
     }
-  }, [position?.lat, position?.lng, position?.heading, position?.speed, position?.accuracy, position?.timestamp, events])
+  }, [position?.lat, position?.lng, position?.heading, position?.speed, position?.accuracy, position?.timestamp, events, authoritativeEvents])
 
-  // A completed authoritative snapshot removes deleted/expired events from
-  // the pending queue. A temporary GPS loss does not count as an empty snapshot.
+  // Only a completed full server snapshot may remove deleted/expired events.
+  // The 5 km display/candidate subset is deliberately not used for pruning.
   useEffect(() => {
     if (!snapshotComplete) return
-    const eventIds = new Set(events.map((event) => event.id))
+    const eventIds = new Set(authoritativeEvents.map((event) => event.id))
     for (const id of [...dismissedRef.current]) if (!eventIds.has(id)) dismissedRef.current.delete(id)
-    setAlerts((current) => {
-      const next = current.filter((item) => eventIds.has(item.event.id))
-      return next.length === current.length ? current : next
-    })
-  }, [events, snapshotComplete])
+    setAlerts((current) => retainAlertsForSnapshot(current, eventIds))
+  }, [authoritativeEvents, snapshotComplete])
 
   return { alerts, dismiss }
 }
