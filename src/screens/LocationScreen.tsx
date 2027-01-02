@@ -52,6 +52,7 @@ import { isInsideTelegram, getTelegramWebApp, checkHomeScreenStatus, addToHomeSc
 
 const DEFAULT_CENTER: Coords = { lat: 55.7558, lng: 37.6176 }
 const NO_EVENTS: RoadEvent[] = []
+const EVENT_VISIBILITY_RADIUS_M = 500
 
 // Состояние гейтов живёт на уровне модуля — на время сессии (до перезагрузки
 // Mini App), НЕ в localStorage (заход 36). Карта размонтируется при смене
@@ -228,18 +229,19 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])
-  // Road-event visibility and alerts are limited to a 5 km radius from the
-  // real GPS fix. GPS TEST bypasses road matching but keeps the same radius.
-  const eventsWithin5Km = useMemo(() => {
+  // Road-event markers, camera markers, counters and new alert candidates use a 500 m radius.
+  // Already queued alerts remain governed by the authoritative event snapshot.
+  // GPS TEST bypasses road matching but keeps the same radius.
+  const eventsWithin500m = useMemo(() => {
     if (!roadConfirmed || !gps.position) return NO_EVENTS
     return combinedEvents.filter((event) =>
-      haversineMetres(gps.position!.lat, gps.position!.lng, event.lat, event.lng) <= 5_000)
+      haversineMetres(gps.position!.lat, gps.position!.lng, event.lat, event.lng) <= EVENT_VISIBILITY_RADIUS_M)
   }, [roadConfirmed, gps.position?.lat, gps.position?.lng, combinedEvents])
   const proximityPosition = roadConfirmed ? gps.position : null
-  const proximity = useProximityAlerts(proximityPosition, eventsWithin5Km, gps.simulated, eventsLoaded && roadConfirmed)
+  const proximity = useProximityAlerts(proximityPosition, eventsWithin500m, gps.simulated, eventsLoaded && roadConfirmed)
   const ahead = useEventsAhead(
     proximityPosition,
-    eventsWithin5Km,
+    eventsWithin500m,
     eventsLoaded && roadConfirmed && !!gps.position,
     events,
   )
@@ -252,20 +254,20 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const osmCameras = useMemo(() => {
     if (!roadConfirmed || !gps.position) return []
     return allOsmCameras.filter((camera) =>
-      haversineMetres(gps.position!.lat, gps.position!.lng, camera.lat, camera.lng) <= 5_000)
+      haversineMetres(gps.position!.lat, gps.position!.lng, camera.lat, camera.lng) <= EVENT_VISIBILITY_RADIUS_M)
   }, [roadConfirmed, gps.position?.lat, gps.position?.lng, allOsmCameras])
   const eventCounts = useNearbyEventCounts(
     roadConfirmed ? gps.position : null,
     events,
     osmCameras,
-    5_000,
+    EVENT_VISIBILITY_RADIUS_M,
   )
   const {
     routes, activeRoute, loading: routeLoading, selecting,
     buildRoute, selectRoute, clearRoute, checkDeviation, updateProgress,
   } = useRoute()
 
-  useAverageSpeedZone(roadConfirmed ? gps.position : null, eventsWithin5Km)
+  useAverageSpeedZone(roadConfirmed ? gps.position : null, eventsWithin500m)
   // Не гасить экран, пока открыта Карта (заход 35) — управляется переключателем
   // "Не выключать экран" в Профиле (по умолчанию вкл). Раньше держался только
   // при построенном маршруте.
@@ -583,7 +585,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
         gpsQuality={currentGpsQuality}
         simulationMode={gps.simulated}
         simulationFollow={gps.simulated && gps.simulationSpeedKmh > 0}
-        events={eventsWithin5Km}
+        events={eventsWithin500m}
         onlineUsers={onlineUsers}
         osmCameras={osmCameras}
         autoCenter={autoCenter}
