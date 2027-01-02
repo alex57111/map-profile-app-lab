@@ -370,7 +370,7 @@ jobs:
 
       - name: Create isolated branch and draft PR
         id: publish
-        if: steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: steps.result.outputs.fix_ready == 'true'
         working-directory: lab
         env:
           GH_TOKEN: ${{ github.token }}
