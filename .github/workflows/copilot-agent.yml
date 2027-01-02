@@ -34,7 +34,10 @@ jobs:
           set -euo pipefail
           echo "REPORT_FILE=$RUNNER_TEMP/copilot-agent-report.md" >> "$GITHUB_ENV"
           all_open_prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,title,headRefName,baseRefName,url --limit 100)"
-          open_prs="$(jq '[.[] | select((.baseRefName | startswith("work/v4.2")) or (.headRefName | startswith("work/v4.2")) or (.headRefName | startswith("fix/v4.2-")))]' <<< "$all_open_prs")"
+          # Gate only on PRs in the active v4.2 work stack. A promotion PR whose
+          # head is exactly work/v4.2 but whose base is the immutable v4.0
+          # checkpoint is not a pending fix and must not block the repair agent.
+          open_prs="$(jq '[.[] | select((.baseRefName | startswith("work/v4.2")) or (.headRefName | startswith("fix/v4.2-")))]' <<< "$all_open_prs")"
           count="$(jq 'length' <<< "$open_prs")"
           if [ "$count" -gt 0 ]; then
             {
