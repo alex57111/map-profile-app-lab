@@ -151,6 +151,7 @@ jobs:
 
           IMPORTANT DOCUMENTATION WARNING
           - CLAUDE.md, STATUS.md, AGENT_LOG.md, and docs/HANDOFF.md contain stale v2.53-era instructions that name old repositories and old branches. Do not treat them as current project state or follow their repository/branch directions.
+          - BLOKNOTERROR.md is dated 2026-10-07 and is not a current error inventory. Use the freshly fetched sanitized Worker report when available, not that stale Sentry snapshot.
           - Derive current behavior from the checked-out source, tests, package scripts, current git history, and relevant open PR context available in the repository.
           - Do not edit those stale documents.
 
