@@ -171,7 +171,8 @@ jobs:
           - You may change only files under src/ and new or existing scripts/*.test.ts files.
           - Do not change package files, lockfiles, workflows, documentation, environment files, auth, Supabase schema/functions, SQL, Cloudflare, deployment settings, or secrets.
           - Do not replace or re-architect GPS providers. A narrow provider correction is allowed only when the exact defect is proven by code/log evidence and covered by a regression test.
-          - Do not run deployment, migration, destructive, credential, or network commands.
+          - Do not run deployment, migration, destructive, credential, or shell network commands.
+          - Read-only GitHub URL fetches may be used only to inspect relevant upstream source, documentation, and licenses; never write to external services.
           - Do not create branches, commits, pushes, or pull requests. The outer workflow performs those steps after validating your diff.
           - Do not read environment variables or attempt to expose credentials.
           - Do not change several unrelated issues in one run.
