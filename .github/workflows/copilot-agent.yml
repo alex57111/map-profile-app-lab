@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 45
     env:
       TARGET_BRANCH: work/v4.2
-      REPORT_FILE: ${{ runner.temp }}/copilot-agent-report.md
 
     steps:
       - name: Wait while an existing fix is awaiting review
@@ -32,6 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "REPORT_FILE=$RUNNER_TEMP/copilot-agent-report.md" >> "$GITHUB_ENV"
           open_prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --state open --json number,title,headRefName,url --limit 100)"
           count="$(jq 'length' <<< "$open_prs")"
           if [ "$count" -gt 0 ]; then
