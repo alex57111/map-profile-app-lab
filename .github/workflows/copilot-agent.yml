@@ -1,10 +1,6 @@
 name: Lab Copilot repair agent
 
 on:
-  # Temporary validation trigger for this isolated setup branch; removed after the gate test.
-  push:
-    branches:
-      - automation/copilot-agent-scheduler-20270102
   # Run away from the top of the hour to reduce GitHub schedule contention.
   schedule:
     - cron: '17 */4 * * *'
