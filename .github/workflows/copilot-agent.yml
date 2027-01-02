@@ -185,7 +185,7 @@ jobs:
                 }
             ] | unique' "$RUNNER_TEMP/test-logs/latest.json" > "$RUNNER_TEMP/error-signatures.json"
           else
-            printf '[]\\n' > "$RUNNER_TEMP/error-signatures.json"
+            printf '[]\n' > "$RUNNER_TEMP/error-signatures.json"
           fi
           signature="$(sha256sum "$RUNNER_TEMP/error-signatures.json" | awk '{print $1}')"
           base_sha="$(git rev-parse HEAD)"
@@ -370,7 +370,7 @@ jobs:
         run: |
           if grep -q '^AGENT_RESULT=NO_SAFE_FIX$' "$REPORT_FILE"; then
             mkdir -p "$RUNNER_TEMP/copilot-no-fix-marker"
-            printf '%s\\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
+            printf '%s\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
             echo "save=true" >> "$GITHUB_OUTPUT"
           else
             echo "save=false" >> "$GITHUB_OUTPUT"
