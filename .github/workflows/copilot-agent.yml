@@ -371,32 +371,9 @@ jobs:
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
         shell: bash
         run: |
-          if grep -q '^AGENT_RESULT=NO_SAFE_FIX
+          if grep -q '^AGENT_RESULT=NO_SAFE_FIX$' "$REPORT_FILE" || [ "$PUBLISH_OUTCOME" = "success" ]; then
             mkdir -p "$RUNNER_TEMP/copilot-no-fix-marker"
-            printf '%s\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
-            echo "save=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "save=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save no-fix cooldown
-        if: steps.nofix_marker.outputs.save == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/copilot-no-fix-marker
-          key: ${{ steps.cooldown.outputs.key }}
-
-      - name: Upload agent report
-        if: always() && steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: copilot-agent-report-${{ github.run_id }}
-          path: ${{ runner.temp }}/copilot-agent-report.md
-          if-no-files-found: ignore
-          retention-days: 7
- "$REPORT_FILE" || [ "$PUBLISH_OUTCOME" = "success" ]; then
-            mkdir -p "$RUNNER_TEMP/copilot-no-fix-marker"
-            printf '%s\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
+            printf '%s\\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
             echo "save=true" >> "$GITHUB_OUTPUT"
           else
             echo "save=false" >> "$GITHUB_OUTPUT"
