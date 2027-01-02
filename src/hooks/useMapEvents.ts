@@ -47,7 +47,8 @@ export function useMapEvents(_bounds: MapBounds | null, presenceMode: EventsPres
       setEventsLoaded(true)
     }, presenceMode)
     unsubRef.current = unsub
-    void refreshEvents('screenOpen')
+    // subscribeToEvents owns the initial snapshot for both adapters. A second
+    // screen-open fetch here duplicated the full PostgREST snapshot in Supabase.
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
     return () => { unsub(); unsubRef.current = null }
   }, [eventsAdapter, refreshEvents, authStatus, presenceMode])
