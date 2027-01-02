@@ -45,7 +45,7 @@ export function useMapEvents(_bounds: MapBounds | null, presenceMode: EventsPres
       eventRevisionRef.current += 1
       setEvents(all)
       setEventsLoaded(true)
-    })
+    }, presenceMode)
     unsubRef.current = unsub
     void refreshEvents('screenOpen')
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
