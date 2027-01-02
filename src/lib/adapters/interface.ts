@@ -19,6 +19,7 @@ export interface AuthAdapter {
 }
 
 export type VoteResult = 'accepted' | 'duplicate' | 'rate_limited' | 'too_many' | 'not_found'
+export type EventsPresenceMode = 'real' | 'test'
 
 export interface EventsAdapter {
   getEventsInBounds(minLat: number, maxLat: number, minLng: number, maxLng: number): Promise<RoadEvent[]>
@@ -26,7 +27,7 @@ export interface EventsAdapter {
   voteOnEvent(eventId: string, vote: VoteValue): Promise<VoteResult>
   // Блок 6: «Подтвердить, что событие всё ещё актуально» — продлевает TTL.
   confirmEventRelevant(eventId: string): Promise<boolean>
-  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void
+  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void, presenceMode?: EventsPresenceMode): () => void
 }
 
 export interface AppAdapters { auth: AuthAdapter; events: EventsAdapter }

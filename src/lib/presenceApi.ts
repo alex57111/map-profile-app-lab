@@ -19,7 +19,7 @@ function createSessionId(): string {
 }
 
 // Per-page session ID: the same Telegram account on two devices gets two test markers.
-const TEST_PRESENCE_SESSION_ID = createSessionId()
+export const TEST_PRESENCE_SESSION_ID = createSessionId()
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const rpc = (name: string, args?: Record<string, unknown>) => (db as any).rpc(name, args)

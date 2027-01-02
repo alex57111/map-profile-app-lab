@@ -2,9 +2,10 @@
 import { db, supabase } from "../../supabase"
 import { Sentry } from "../../sentry"
 import { recordTestLog } from "../../testLog"
-import type { EventsAdapter, VoteResult } from "../interface"
+import type { EventsAdapter, EventsPresenceMode, VoteResult } from "../interface"
 import type { RoadEvent, CreateEventPayload, VoteValue } from "../../../types/event"
-import { applyChange, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
+import { applyChange, fromBroadcastPayload, purgeExpired, type EventRow, type RtPayload } from "../../eventsMerge"
+import { TEST_PRESENCE_SESSION_ID } from "../../presenceApi"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toEvent(row: any): RoadEvent {
@@ -85,7 +86,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
     if (data === "cooldown" || data === "not_found") return false
     throw new Error("Unexpected confirmation result from backend")
   },
-  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void): () => void {
+  subscribeToEvents(onUpdate: (events: RoadEvent[]) => void, presenceMode: EventsPresenceMode = 'real'): () => void {
     // v2.51: вместо полного рефетча таблицы на каждое изменение клиент держит Map строк и применяет к ней
     // realtime-изменения (eventsMerge.ts, тесты scripts/eventsMerge.test.ts). Полная загрузка — при старте,
     // после обрыва канала, при возврате на экран и раз в 5 минут (страховка). Набор событий по-прежнему
@@ -148,34 +149,62 @@ export const supabaseEventsAdapter: EventsAdapter = {
       }
     }
 
-    const channel = supabase.channel("public:road_events")
-      .on("postgres_changes", { event: "*", schema: "public", table: "road_events" },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (payload: any) => {
-          const p: RtPayload = { eventType: payload.eventType, new: payload.new, old: payload.old }
-          if (fetching) { buffer.push(p); return }
-          if (applyChange(rows, p, Date.now())) emit()
-        })
-      .subscribe((status, err) => {
-        recordTestLog({ category: "business", action: "events_realtime_status", details: { status } })
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          broken = true
-          Sentry.captureException(err ?? new Error(`road_events channel status: ${status}`), {
-            tags: { op: 'subscribeToEvents.channel', status },
-          })
-        } else if (status === "CLOSED") {
-          broken = true
-        } else if (status === "SUBSCRIBED") {
-          // Всегда делаем snapshot после первого SUBSCRIBED и после каждого
-          // reconnect: initial HTTP snapshot мог завершиться до подключения WS.
-          const needsResync = !hasSubscribed || broken
-          hasSubscribed = true
-          broken = false
-          if (needsResync) void resync("subscribedSnapshot")
+    let channel: ReturnType<typeof supabase.channel> | null = null
+
+    function handleBroadcast(payload: unknown): void {
+      const p = fromBroadcastPayload(payload)
+      if (!p) return
+      if (fetching) { buffer.push(p); return }
+      if (applyChange(rows, p, Date.now())) emit()
+    }
+
+    async function startRealtime(): Promise<void> {
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession()
+        if (disposed) return
+        if (error) throw new Error(error.message)
+        if (!session?.user?.id) {
+          recordTestLog({ category: "business", action: "events_realtime_status", details: { status: "NO_SESSION", mode: presenceMode } })
+          return
         }
-      })
+
+        // Private Broadcast channels are authorized by realtime.messages RLS.
+        await supabase.realtime.setAuth()
+        if (disposed) return
+        const topic = presenceMode === 'test'
+          ? `road-events:test:${session.user.id}:${TEST_PRESENCE_SESSION_ID}`
+          : `road-events:user:${session.user.id}`
+
+        channel = supabase.channel(topic, { config: { private: true } })
+          .on("broadcast", { event: "INSERT" }, handleBroadcast)
+          .on("broadcast", { event: "UPDATE" }, handleBroadcast)
+          .on("broadcast", { event: "DELETE" }, handleBroadcast)
+          .subscribe((status, err) => {
+            recordTestLog({ category: "business", action: "events_realtime_status", details: { status, mode: presenceMode } })
+            if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+              broken = true
+              Sentry.captureException(err ?? new Error(`road_events broadcast status: ${status}`), {
+                tags: { op: 'subscribeToEvents.channel', status, mode: presenceMode },
+              })
+            } else if (status === "CLOSED") {
+              broken = true
+            } else if (status === "SUBSCRIBED") {
+              // Snapshot after first SUBSCRIBED and reconnect closes the HTTP/WS race.
+              const needsResync = !hasSubscribed || broken
+              hasSubscribed = true
+              broken = false
+              if (needsResync) void resync("subscribedSnapshot")
+            }
+          })
+      } catch (e) {
+        if (disposed) return
+        broken = true
+        Sentry.captureException(e, { tags: { op: 'subscribeToEvents.broadcastSetup', mode: presenceMode } })
+      }
+    }
 
     void resync("initialFetch")
+    void startRealtime()
     const resyncTimer = setInterval(() => void resync("periodicFetch"), RESYNC_MS)
     const purgeTimer = setInterval(() => { if (!fetching && purgeExpired(rows, Date.now())) emit() }, PURGE_MS)
     const onVisible = () => {
@@ -187,7 +216,7 @@ export const supabaseEventsAdapter: EventsAdapter = {
       disposed = true
       clearInterval(resyncTimer); clearInterval(purgeTimer)
       document.removeEventListener("visibilitychange", onVisible)
-      void supabase.removeChannel(channel)
+      if (channel) void supabase.removeChannel(channel)
     }
   },
 }

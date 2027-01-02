@@ -5,11 +5,12 @@ import { Sentry } from '../lib/sentry'
 import { recordTestLog } from '../lib/testLog'
 import { notifyEventCreated, syncEventPosts } from '../lib/notifyEvent'
 import type { RoadEvent, CreateEventPayload } from '../types/event'
+import type { EventsPresenceMode } from '../lib/adapters/interface'
 import type { Coords } from '../types/geo'
 
 export interface MapBounds { minLat: number; maxLat: number; minLng: number; maxLng: number }
 
-export function useMapEvents(_bounds: MapBounds | null) {
+export function useMapEvents(_bounds: MapBounds | null, presenceMode: EventsPresenceMode = 'real') {
   const { events: eventsAdapter } = useAdapters()
   const { status: authStatus } = useAuth()
   const [events, setEvents] = useState<RoadEvent[]>([])
@@ -39,16 +40,18 @@ export function useMapEvents(_bounds: MapBounds | null) {
   // Показываем ВСЕ активные события без фильтра по bounds
   // Leaflet сам покажет только те маркеры что в viewport
   useEffect(() => {
+    if (import.meta.env.VITE_USE_SUPABASE === 'true' && authStatus !== 'authenticated') return
     const unsub = eventsAdapter.subscribeToEvents((all) => {
       eventRevisionRef.current += 1
       setEvents(all)
       setEventsLoaded(true)
-    })
+    }, presenceMode)
     unsubRef.current = unsub
-    void refreshEvents('screenOpen')
+    // subscribeToEvents owns the initial snapshot for both adapters. A second
+    // screen-open fetch here duplicated the full PostgREST snapshot in Supabase.
     syncEventPosts() // при открытии карты — убрать сообщения по уже истёкшим событиям
     return () => { unsub(); unsubRef.current = null }
-  }, [eventsAdapter, refreshEvents])
+  }, [eventsAdapter, refreshEvents, authStatus, presenceMode])
 
   const createEvent = useCallback(async (payload: CreateEventPayload): Promise<void> => {
     setCreating(true)
