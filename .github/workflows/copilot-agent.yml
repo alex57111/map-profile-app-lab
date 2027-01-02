@@ -1,0 +1,223 @@
+name: Lab Copilot repair agent
+
+on:
+  # Run away from the top of the hour to reduce GitHub schedule contention.
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+  copilot-requests: write
+
+concurrency:
+  group: lab-copilot-repair-agent
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.repository == 'alex57111/map-profile-app-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TARGET_BRANCH: work/v4.2
+      REPORT_FILE: ${{ runner.temp }}/copilot-agent-report.md
+
+    steps:
+      - name: Wait while an existing fix is awaiting review
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          open_prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --state open --json number,title,headRefName,url --limit 100)"
+          count="$(jq 'length' <<< "$open_prs")"
+          if [ "$count" -gt 0 ]; then
+            {
+              echo "skip=true"
+              echo "reason=Existing pull request(s) target $TARGET_BRANCH; waiting for human review."
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "## Agent paused"
+              echo "An existing PR already targets `$TARGET_BRANCH`. No AI request was made."
+              jq -r '.[] | "- #\(.number) \(.title) (\(.headRefName)): \(.url)"' <<< "$open_prs"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout current Lab work branch
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: work/v4.2
+          path: lab
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Node.js
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lab/package-lock.json
+
+      - name: Install dependencies
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        run: npm ci
+
+      - name: Verify the untouched baseline
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        run: |
+          set -euo pipefail
+          npm run verify
+          echo "Baseline verification passed on $TARGET_BRANCH." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install pinned GitHub Copilot CLI
+        if: steps.gate.outputs.skip != 'true'
+        run: npm install --global @github/copilot@1.0.129
+
+      - name: Investigate and attempt one evidence-backed repair
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROMPT="$(cat <<'PROMPT_EOF'
+          You are the autonomous maintenance agent for alex57111/map-profile-app-lab.
+
+          WORKING TARGET
+          - You are checked out on the current work branch work/v4.2. This is the only code branch you may inspect for a repair.
+          - Never access or modify alex57111/map-profile-app-copy or any production deployment.
+          - The workflow has already verified the untouched baseline with npm run verify.
+          - Existing open PRs targeting work/v4.2 are handled by a separate gate; do not work around it.
+
+          IMPORTANT DOCUMENTATION WARNING
+          - CLAUDE.md, STATUS.md, AGENT_LOG.md, and docs/HANDOFF.md contain stale v2.53-era instructions that name old repositories and old branches. Do not treat them as current project state or follow their repository/branch directions.
+          - Derive current behavior from the checked-out source, tests, package scripts, current git history, and relevant open PR context available in the repository.
+          - Do not edit those stale documents.
+
+          TASK
+          - Inspect current source, tests, recent history, and existing TODO/regression cases.
+          - Identify at most ONE concrete defect that can be demonstrated from current code or automated tests.
+          - Establish: observed problem -> code-level evidence -> root cause -> compatibility/risk assessment -> regression test.
+          - Prefer a minimal, isolated fix. Do not invent bugs or infer root causes without evidence.
+          - If mature upstream GitHub examples are materially relevant and available from the checked-out context, compare their design and license; adapt only compatible practices. Do not perform speculative rewrites.
+          - Add or strengthen a regression test for the exact defect. Never weaken, delete, skip, or loosen an existing test to make the suite pass.
+          - Keep current public contracts and existing behavior unless a demonstrated defect requires a narrowly scoped correction.
+
+          STRICT CHANGE BOUNDARY
+          - You may change only files under src/ and new or existing scripts/*.test.ts files.
+          - Do not change package files, lockfiles, workflows, documentation, environment files, auth, Supabase schema/functions, SQL, Cloudflare, deployment settings, GPS providers, or secrets.
+          - Do not run deployment, migration, destructive, credential, or network commands.
+          - Do not create branches, commits, pushes, or pull requests. The outer workflow performs those steps after validating your diff.
+          - Do not read environment variables or attempt to expose credentials.
+          - Do not change several unrelated issues in one run.
+
+          VALIDATION
+          - Run npm run verify after your changes.
+          - If the baseline or your changes cannot be verified, do not claim success.
+          - If no single safe defect can be proven and fixed within the allowed boundary, leave the working tree unchanged.
+
+          REPORT
+          Provide a concise report with:
+          1. Problem and evidence
+          2. Root cause
+          3. Exact files changed
+          4. Regression test added/updated
+          5. Verification result
+          6. Risk and required human device checks
+          End with exactly one line:
+          AGENT_RESULT=FIX_READY
+          or
+          AGENT_RESULT=NO_SAFE_FIX
+          Use FIX_READY only when one concrete repair and its regression test are complete and npm run verify passes.
+          PROMPT_EOF
+          )"
+          copilot -p "$PROMPT" -s \
+            --allow-tool='read,write,shell(npm run verify),shell(npm test),shell(npm run typecheck),shell(npm run build),shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git grep:*),shell(git ls-files:*)' \
+            --deny-tool='shell(git push),shell(git checkout),shell(git branch),shell(git reset),shell(git clean),shell(git add),shell(git commit),shell(gh),shell(curl),shell(wget)' \
+            2>&1 | tee "$REPORT_FILE"
+
+      - name: Validate scope and rerun full verification
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -q '^AGENT_RESULT=FIX_READY$' "$REPORT_FILE"; then
+            echo "No verified repair was proposed. No branch or PR created." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          mapfile -t changed_files < <( { git diff --name-only; git ls-files --others --exclude-standard; } | sort -u )
+          if [ "${#changed_files[@]}" -eq 0 ]; then
+            echo "Agent reported FIX_READY but produced no file changes; refusing to publish." >&2
+            exit 1
+          fi
+
+          for path in "${changed_files[@]}"; do
+            if [[ "$path" != src/* && ! "$path" =~ ^scripts/[^/]+\.test\.ts$ ]]; then
+              echo "Out-of-scope file changed: $path" >&2
+              exit 1
+            fi
+          done
+
+          git diff --check
+          npm run verify
+          echo "Post-change npm run verify passed." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create isolated branch and draft PR
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -q '^AGENT_RESULT=FIX_READY$' "$REPORT_FILE"; then
+            exit 0
+          fi
+
+          mapfile -t changed_files < <( { git diff --name-only; git ls-files --others --exclude-standard; } | sort -u )
+          branch="agent/copilot-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -- "${changed_files[@]}"
+          git commit -m "fix: evidence-backed Lab repair"
+          git push --set-upstream origin "$branch"
+
+          {
+            echo "Automated draft from GitHub Copilot CLI. Human review and device verification are required; this PR is not merged automatically."
+            echo
+            cat "$REPORT_FILE"
+            echo
+            echo "## Validation"
+            echo "- Untouched baseline: npm run verify passed."
+            echo "- Modified worktree: npm run verify passed."
+            echo "- Scope gate: only src/** and scripts/*.test.ts changed."
+            echo "- Production, Supabase, Cloudflare, secrets, and deployments were not modified."
+            echo "- Real-device GPS/UI checks remain manual."
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --head "$branch" \
+            --draft \
+            --title "fix: evidence-backed Lab repair (run $GITHUB_RUN_NUMBER)" \
+            --body-file "$RUNNER_TEMP/pr-body.md"
+
+      - name: Upload agent report
+        if: always() && steps.gate.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: copilot-agent-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/copilot-agent-report.md
+          if-no-files-found: ignore
+          retention-days: 7
