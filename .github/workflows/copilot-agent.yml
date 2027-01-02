@@ -146,12 +146,72 @@ jobs:
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "Latest sanitized staging test logs were attached to the agent context; they are not committed." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install pinned GitHub Copilot CLI
+      - name: Build stable diagnostic signature
+        id: cooldown
         if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        working-directory: lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -s "$RUNNER_TEMP/test-logs/latest.json" ]; then
+            jq -c '[.entries[]
+              | select(
+                  .category == "error"
+                  or ((.action // "") | test("error|fail|timeout|lost|poor|unavailable|invalid"; "i"))
+                  or (.details.errorType != null)
+                  or (.details.reason != null)
+                  or (.details.result == "error")
+                  or (.details.status == "error")
+                  or (.details.gpsQuality == "poor")
+                  or (.details.gpsQuality == "uncertain")
+                  or (.details.gpsQuality == "bad")
+                  or (.details.gpsStatus == "error")
+                  or (.details.gpsStatus == "denied")
+                  or (.details.gpsStatus == "unavailable")
+                  or (.details.gpsStatus == "lost")
+                )
+              | {
+                  category,
+                  action,
+                  screen,
+                  errorType: (.details.errorType // ""),
+                  reason: (.details.reason // ""),
+                  result: (.details.result // ""),
+                  status: (.details.status // ""),
+                  gpsQuality: (.details.gpsQuality // ""),
+                  gpsStatus: (.details.gpsStatus // ""),
+                  source: (.details.source // ""),
+                  eventType: (.details.eventType // "")
+                }
+            ] | unique' "$RUNNER_TEMP/test-logs/latest.json" > "$RUNNER_TEMP/error-signatures.json"
+          else
+            printf '[]\\n' > "$RUNNER_TEMP/error-signatures.json"
+          fi
+          signature="$(sha256sum "$RUNNER_TEMP/error-signatures.json" | awk '{print $1}')"
+          base_sha="$(git rev-parse HEAD)"
+          key="copilot-no-fix-${base_sha}-${signature}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "Stable diagnostic signature: $signature" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore no-fix cooldown
+        id: nofix
+        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/copilot-no-fix-marker
+          key: ${{ steps.cooldown.outputs.key }}
+
+      - name: Report no-fix cooldown
+        if: steps.nofix.outputs.cache-hit == 'true'
+        run: echo "The same code revision and diagnostic error signatures were already reviewed. Skipping another AI request." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install pinned GitHub Copilot CLI
+        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
         run: npm install --global @github/copilot@1.0.129
 
       - name: Investigate and attempt one evidence-backed repair
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        id: agent
+        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
@@ -226,7 +286,7 @@ jobs:
             2>&1 | tee "$REPORT_FILE"
 
       - name: Validate scope and rerun full verification
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         shell: bash
         run: |
@@ -264,7 +324,7 @@ jobs:
           echo "Post-change npm run verify passed." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create isolated branch and draft PR
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         env:
           GH_TOKEN: ${{ github.token }}
@@ -302,6 +362,33 @@ jobs:
             --draft \
             --title "fix: evidence-backed Lab repair (run $GITHUB_RUN_NUMBER)" \
             --body-file "$RUNNER_TEMP/pr-body.md"
+
+      - name: Record a no-fix result for this code and error signature
+        id: nofix_marker
+        if: always() && steps.agent.outcome == 'success' && steps.nofix.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          if grep -q '^AGENT_RESULT=NO_SAFE_FIX        if: always() && steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: copilot-agent-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/copilot-agent-report.md
+          if-no-files-found: ignore
+          retention-days: 7
+ "$REPORT_FILE"; then
+            mkdir -p "$RUNNER_TEMP/copilot-no-fix-marker"
+            printf '%s\\n' "${{ steps.cooldown.outputs.key }}" > "$RUNNER_TEMP/copilot-no-fix-marker/state"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "save=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save no-fix cooldown
+        if: steps.nofix_marker.outputs.save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/copilot-no-fix-marker
+          key: ${{ steps.cooldown.outputs.key }}
 
       - name: Upload agent report
         if: always() && steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
