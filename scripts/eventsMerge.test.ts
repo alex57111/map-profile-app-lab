@@ -1,6 +1,6 @@
 // Запуск: node --experimental-strip-types scripts/eventsMerge.test.ts
 import assert from 'node:assert/strict'
-import { applyChange, isActiveRow, purgeExpired, type EventRow } from '../src/lib/eventsMerge.ts'
+import { applyChange, fromBroadcastPayload, isActiveRow, purgeExpired, type EventRow } from '../src/lib/eventsMerge.ts'
 
 const NOW = Date.parse('2026-10-15T12:00:00Z')
 const future = '2026-10-15T13:00:00Z'
@@ -14,6 +14,24 @@ t('isActiveRow: null и будущее — живые, прошлое и мус�
   assert.equal(isActiveRow({ id: '1', expires_at: future }, NOW), true)
   assert.equal(isActiveRow({ id: '1', expires_at: past }, NOW), false)
   assert.equal(isActiveRow({ id: '1', expires_at: 'not-a-date' }, NOW), false)
+})
+t('Broadcast INSERT maps record to the existing change contract', () => {
+  assert.deepEqual(fromBroadcastPayload({ operation: 'INSERT', record: { id: 'a' }, old_record: null }), {
+    eventType: 'INSERT', new: { id: 'a' }, old: null,
+  })
+})
+t('Broadcast UPDATE and DELETE map record/old_record correctly', () => {
+  assert.deepEqual(fromBroadcastPayload({ operation: 'UPDATE', record: { id: 'a', positive_votes: 1 }, old_record: { id: 'a' } }), {
+    eventType: 'UPDATE', new: { id: 'a', positive_votes: 1 }, old: { id: 'a' },
+  })
+  assert.deepEqual(fromBroadcastPayload({ operation: 'DELETE', record: null, old_record: { id: 'a' } }), {
+    eventType: 'DELETE', new: null, old: { id: 'a' },
+  })
+})
+t('malformed or unsupported Broadcast payloads are ignored', () => {
+  assert.equal(fromBroadcastPayload(null), null)
+  assert.equal(fromBroadcastPayload({ operation: 'TRUNCATE' }), null)
+  assert.equal(fromBroadcastPayload({ operation: 'INSERT', record: [] }), null)
 })
 t('INSERT добавляет живое событие', () => {
   const m = new Map<string, EventRow>()

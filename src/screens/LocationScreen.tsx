@@ -225,7 +225,7 @@ export function LocationScreen({ authStatus }: LocationScreenProps) {
   const [mapCenter, setMapCenter] = useState<Coords>(startCenter)
   const [zoom, setZoom] = useState(14)
 
-  const { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null)
+  const { events, eventsLoaded, createEvent, voteOnEvent, confirmEventRelevant, creating } = useMapEvents(null, gps.simulated ? 'test' : 'real')
   const { onlineUsers, onlineCount } = usePresence(gps.position, gps.simulated, currentGpsQuality)
   const osmZones = useOsmSpeedZones(mapCenter)
   const combinedEvents = useMemo(() => [...events, ...osmZones], [events, osmZones])

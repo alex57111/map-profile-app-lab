@@ -9,6 +9,17 @@ export interface RtPayload {
   old?: EventRow | null
 }
 
+/** Convert Supabase Broadcast Changes payloads to the existing in-memory merge contract. */
+export function fromBroadcastPayload(payload: unknown): RtPayload | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const data = payload as Record<string, unknown>
+  const eventType = data.operation
+  if (eventType !== 'INSERT' && eventType !== 'UPDATE' && eventType !== 'DELETE') return null
+  const asRow = (value: unknown): EventRow | null =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as EventRow : null
+  return { eventType, new: asRow(data.record), old: asRow(data.old_record) }
+}
+
 /** Строка «живая»: expires_at пустой (не истекает) или в будущем — то же условие, что в SQL-фильтре notExpiredOrClause. */
 export function isActiveRow(row: EventRow, nowMs: number): boolean {
   const e = row.expires_at
