@@ -201,7 +201,7 @@ jobs:
           if [ -s "$RUNNER_TEMP/test-logs/latest.json" ]; then
             ATTACH_ARGS=(--attachment "$RUNNER_TEMP/test-logs/latest.json")
           fi
-          copilot -p "$PROMPT" -s "${ATTACH_ARGS[@]}" \
+          copilot -p "$PROMPT" -s "${ATTACH_ARGS[@]}" --disable-builtin-mcps \
             --allow-tool='read,write,url,shell(npm run verify),shell(npm test),shell(npm run typecheck),shell(npm run build),shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git grep:*),shell(git ls-files:*)' \
             --allow-url=github.com --allow-url=raw.githubusercontent.com \
             --deny-tool='shell(git push),shell(git checkout),shell(git branch),shell(git reset),shell(git clean),shell(git add),shell(git commit),shell(gh),shell(curl),shell(wget)' \
@@ -224,12 +224,22 @@ jobs:
             exit 1
           fi
 
+          has_source=false
+          has_regression_test=false
           for path in "${changed_files[@]}"; do
-            if [[ "$path" != src/* && ! "$path" =~ ^scripts/[^/]+\.test\.ts$ ]]; then
+            if [[ "$path" == src/* ]]; then
+              has_source=true
+            elif [[ "$path" =~ ^scripts/[^/]+\.test\.ts$ ]]; then
+              has_regression_test=true
+            else
               echo "Out-of-scope file changed: $path" >&2
               exit 1
             fi
           done
+          if [ "$has_source" != true ] || [ "$has_regression_test" != true ]; then
+            echo "A repair must include both a src/** code change and a scripts/*.test.ts regression test." >&2
+            exit 1
+          fi
 
           git diff --check
           npm run verify
