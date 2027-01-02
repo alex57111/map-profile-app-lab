@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - main
+    # Workflow-only maintenance commits must not redeploy the stale main app.
+    paths-ignore:
+      - '.github/workflows/copilot-agent.yml'
+      - '.github/workflows/pages-staging.yml'
   workflow_dispatch: {}
 
 permissions:
