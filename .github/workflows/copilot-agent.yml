@@ -32,7 +32,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "REPORT_FILE=$RUNNER_TEMP/copilot-agent-report.md" >> "$GITHUB_ENV"
-          open_prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --base "$TARGET_BRANCH" --state open --json number,title,headRefName,url --limit 100)"
+          all_open_prs="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,title,headRefName,baseRefName,url --limit 100)"
+          open_prs="$(jq '[.[] | select((.baseRefName | startswith("work/v4.2")) or (.headRefName | startswith("work/v4.2")) or (.headRefName | startswith("fix/v4.2-")))]' <<< "$all_open_prs")"
           count="$(jq 'length' <<< "$open_prs")"
           if [ "$count" -gt 0 ]; then
             {
@@ -41,8 +42,8 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             {
               echo "## Agent paused"
-              echo "An existing PR already targets `$TARGET_BRANCH`. No AI request was made."
-              jq -r '.[] | "- #\(.number) \(.title) (\(.headRefName)): \(.url)"' <<< "$open_prs"
+              echo "An existing PR is still part of the v4.2 branch stack. No AI request was made."
+              jq -r '.[] | "- #\(.number) \(.title) (\(.headRefName) → \(.baseRefName)): \(.url)"' <<< "$open_prs"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
