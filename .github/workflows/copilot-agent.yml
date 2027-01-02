@@ -392,9 +392,10 @@ jobs:
             cat "$REPORT_FILE"
             echo
             echo "## Validation"
-            echo "- Untouched baseline: npm run verify passed."
-            echo "- Modified worktree: npm run verify passed."
+            echo "- Untouched baseline: full Lab web CI and Edge Function checks passed."
+            echo "- Modified worktree: full Lab web CI and Edge Function checks passed."
             echo "- Scope gate: only src/** and scripts/*.test.ts changed."
+            echo "- GitHub may hold PR-triggered checks for approval because the PR is created with GITHUB_TOKEN; the full suite was already run before publication."
             echo "- Latest sanitized Worker diagnostic report was attached when available; it was not committed."
             echo "- Production, Supabase, Cloudflare, secrets, and deployments were not modified."
             echo "- Real-device GPS/UI checks remain manual."
