@@ -10,6 +10,7 @@ permissions:
   actions: write
   contents: write
   pull-requests: write
+  copilot-requests: write
 
 concurrency:
   group: lab-copilot-repair-agent
@@ -49,27 +50,8 @@ jobs:
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - name: Check Copilot CLI credential
-        id: auth
-        if: steps.gate.outputs.skip != 'true'
-        env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          if [ -n "$COPILOT_GITHUB_TOKEN" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            echo "Copilot credential is configured." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "## Agent paused: Copilot credential missing"
-              echo "This is a personal repository. Add a fine-grained PAT as the repository Actions secret `COPILOT_GITHUB_TOKEN` with only `Copilot Requests: Read`. No repository permissions are needed for that PAT."
-              echo "No diagnostic sync or AI request was made."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Checkout current Lab work branch
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           ref: work/v4.2
@@ -78,7 +60,7 @@ jobs:
           persist-credentials: true
 
       - name: Set up Node.js
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -86,12 +68,12 @@ jobs:
           cache-dependency-path: lab/package-lock.json
 
       - name: Install dependencies
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         working-directory: lab
         run: npm ci
 
       - name: Verify the untouched baseline
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         working-directory: lab
         run: |
           set -euo pipefail
@@ -100,7 +82,7 @@ jobs:
 
       - name: Refresh sanitized test-log report
         id: logs
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -148,7 +130,7 @@ jobs:
 
       - name: Build stable diagnostic signature
         id: cooldown
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         working-directory: lab
         shell: bash
         run: |
@@ -195,7 +177,7 @@ jobs:
 
       - name: Restore no-fix cooldown
         id: nofix
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/copilot-no-fix-marker
@@ -206,15 +188,15 @@ jobs:
         run: echo "The same code revision and diagnostic error signatures were already reviewed. Skipping another AI request." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install pinned GitHub Copilot CLI
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
         run: npm install --global @github/copilot@1.0.129
 
       - name: Investigate and attempt one evidence-backed repair
         id: agent
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -286,7 +268,7 @@ jobs:
             2>&1 | tee "$REPORT_FILE"
 
       - name: Validate scope and rerun full verification
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         shell: bash
         run: |
@@ -325,7 +307,7 @@ jobs:
 
       - name: Create isolated branch and draft PR
         id: publish
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
         working-directory: lab
         env:
           GH_TOKEN: ${{ github.token }}
@@ -387,7 +369,7 @@ jobs:
           key: ${{ steps.cooldown.outputs.key }}
 
       - name: Upload agent report
-        if: always() && steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true' && steps.nofix.outputs.cache-hit != 'true'
+        if: always() && steps.gate.outputs.skip != 'true' && steps.nofix.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: copilot-agent-report-${{ github.run_id }}
