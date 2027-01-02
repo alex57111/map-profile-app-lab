@@ -1,9 +1,6 @@
 name: Lab Copilot repair agent
 
 on:
-  push:
-    branches:
-      - automation/copilot-agent-scheduler-20270102
   # Run away from the top of the hour to reduce GitHub schedule contention.
   schedule:
     - cron: '17 */4 * * *'
@@ -92,13 +89,45 @@ jobs:
         working-directory: lab
         run: npm ci
 
-      - name: Verify the untouched baseline
-        if: steps.gate.outputs.skip != 'true' && steps.auth.outputs.available == 'true'
+      - name: Verify untouched baseline (web CI)
+        if: steps.gate.outputs.skip != 'true'
         working-directory: lab
+        env:
+          CF_PAGES: '1'
+          CF_PAGES_BRANCH: 'fix/gps-preview-logs'
+          VITE_STAGING: 'true'
+          VITE_USE_SUPABASE: 'true'
+          VITE_SUPABASE_URL: 'https://rozkposfqotsgkoqqabm.supabase.co'
+          VITE_SUPABASE_ANON_KEY: 'sb_publishable_ci_test_placeholder'
+          VITE_TEST_LOG_ENDPOINT: 'https://map-profile-test-logs.avan77333.workers.dev'
+        shell: bash
         run: |
           set -euo pipefail
+          npm audit --audit-level=low
           npm run verify
-          echo "Baseline verification passed on $TARGET_BRANCH." >> "$GITHUB_STEP_SUMMARY"
+          node --check scripts/sync-test-logs.mjs
+          node --check cloudflare/test-logs-worker.mjs
+          node --check scripts/build-lab.mjs
+          node --check scripts/probe-test-logs.mjs
+          npm run verify:pages-env
+          npm run build:lab
+          echo "Untouched web baseline passed the full Lab CI checks." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Deno for Edge Function checks
+        if: steps.gate.outputs.skip != 'true'
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.6
+
+      - name: Verify untouched baseline (Edge Function CI)
+        if: steps.gate.outputs.skip != 'true'
+        working-directory: lab
+        run: |
+          deno check --node-modules-dir=none supabase/functions/telegram-auth/index.ts
+          deno check --node-modules-dir=none supabase/functions/notify-event/index.ts
+          deno test --no-check --node-modules-dir=none supabase/functions/telegram-auth/verify_test.ts
+          deno test --no-check --node-modules-dir=none supabase/functions/notify-event/format_test.ts
+          echo "Untouched Edge Function baseline passed." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Refresh sanitized test-log report
         id: logs
